@@ -48,7 +48,9 @@ def tick(config, state, request=api):
         transient = any(word in error.lower() for word in
                         ('timeout', 'timed out', '429', '503', 'rate limit', 'quota', 'limite de uso',
                          'jsondecodeerror', 'sem objeto json', 'api: limite de iteracoes',
-                         'resposta vazia', 'ratelimiterror'))
+                         'resposta vazia', 'ratelimiterror',
+                         # Resuming reruns the fix loop through the next providers (Opus included).
+                         'testes nao passaram', 'testes finais falharam', 'revisao nao aprovou'))
         # Every provider out of quota: wait out the quota window instead of minutes.
         quota = any(word in error.lower() for word in ('ratelimiterror', 'quota', 'rate limit', '429'))
         retries = state.setdefault('retries', {})
@@ -96,6 +98,58 @@ def tick(config, state, request=api):
     log.info('Novo ciclo %s', created['job_id'])
 
 
+def announce(before, state, send=None):
+    """Notify on controller status transitions and finished cycles."""
+    if send is None:
+        from app.notify import notify as send
+    status, job = state.get('status'), state.get('job_id')
+    if before.get('job_id') and job != before.get('job_id') and status == 'working':
+        send('AutoDev: ciclo concluido', f'Job {before["job_id"]} publicado; iniciado {job}.',
+             'low', ('white_check_mark',))
+    if status == before.get('status'):
+        return
+    if status == 'blocked':
+        send('AutoDev parado', f'Job {job} bloqueado: {state.get("error")}', 'high', ('rotating_light',))
+    elif status == 'retry_wait':
+        send('AutoDev aguardando', f'Job {job} sera retomado automaticamente: {state.get("error")}',
+             'low', ('hourglass',))
+    elif status == 'complete':
+        send('AutoDev sem trabalho', 'O planner nao encontrou mais tarefas implementaveis no TODO.',
+             'default', ('tada',))
+    elif status == 'working' and before.get('status') in ('blocked', 'retry_wait'):
+        send('AutoDev retomado', f'Job {job} voltou a rodar.', 'low', ('arrow_forward',))
+
+
+def _rmtree(path):
+    import shutil
+    import stat
+
+    def writable(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)  # git objects are read-only on Windows
+        func(target)
+    shutil.rmtree(path, onerror=writable)
+
+
+def cleanup_workspaces(config, jobs, current, now=None):
+    """Delete old job workspaces: finished ones quickly, failed ones after a grace period."""
+    now = now or time.time()
+    day = 86400
+    keep_done = config.get('workspace_retention_days', 2) * day
+    keep_failed = config.get('failed_workspace_retention_days', 14) * day
+    removed = []
+    for job in jobs:
+        path = BASE / 'workspace' / job['id']
+        if job['id'] == current or job['status'] in ('running', 'queued') or not path.is_dir():
+            continue
+        age = now - (job.get('updated') or job['created'])
+        if age > (keep_done if job['status'] == 'done' else keep_failed):
+            _rmtree(path)
+            removed.append(job['id'])
+    if removed:
+        log.info('Workspaces removidos: %s', ', '.join(removed))
+    return removed
+
+
 def start_controller():
     cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8'))
     if not cfg.get('continuous', {}).get('enabled'):
@@ -121,17 +175,25 @@ def run():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return
+    from dotenv import load_dotenv
+    load_dotenv(BASE / '.env')  # NTFY_TOPIC when started outside the server
     state = json.loads(STATE.read_text(encoding='utf-8')) if STATE.exists() else {}
     log.info('Controlador nativo iniciado')
+    last_cleanup = 0
     while True:
         cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8')).get('continuous', {})
         if not cfg.get('enabled'):
             state['status'] = 'disabled'; save(state); return
         try:
+            before = dict(state)
             # Recheck blocked jobs: they can complete after recovery without a controller restart.
             tick(cfg, state)
             state['updated'] = time.time()
             save(state)
+            announce(before, state)
+            if time.time() - last_cleanup > 3600:
+                last_cleanup = time.time()
+                cleanup_workspaces(cfg, api('/jobs'), state.get('job_id'))
         except Exception as exc:
             log.warning('Controlador aguardando API: %s', type(exc).__name__)
         time.sleep(10)

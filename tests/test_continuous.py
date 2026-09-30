@@ -41,4 +41,31 @@ with tempfile.TemporaryDirectory() as tmp:
         if path.endswith('/resume'): return {'status':'queued'}
         return jobs
     module.tick(cfg,state,retry_api); assert state['status']=='working' and state['retries']['anchor']['count']==1
-print('PASS: serial execution, failure pause, next cycle, duplicate prevention, completion')
+    # Exhausted fix attempts are retried (next providers) instead of blocking at once.
+    jobs[0]['status']='failed'; jobs[0]['error']='testes nao passaram apos 5 tentativas'
+    state={'job_id':'anchor'}
+    module.tick(cfg,state,api); assert state['status']=='retry_wait'
+    # Notifications only on transitions and finished cycles.
+    sent=[]
+    send=lambda title,msg,prio,tags: sent.append((title,prio))
+    module.announce({'status':'working','job_id':'a'},{'status':'blocked','job_id':'a','error':'x'},send)
+    assert sent[-1]==('AutoDev parado','high')
+    module.announce({'status':'blocked','job_id':'a'},{'status':'blocked','job_id':'a'},send); assert len(sent)==1
+    module.announce({'status':'working','job_id':'a'},{'status':'working','job_id':'b'},send)
+    assert sent[-1][0]=='AutoDev: ciclo concluido'
+    module.announce({'status':'working','job_id':'b'},{'status':'complete','job_id':'b'},send)
+    assert sent[-1][0]=='AutoDev sem trabalho'
+    # Workspace cleanup keeps the current, running and recent jobs.
+    day=86400; now=100*day
+    for j in ('old_done','new_done','old_failed','cur','run'):
+        (module.BASE/'workspace'/j/'.git').mkdir(parents=True)
+        ro=module.BASE/'workspace'/j/'.git'/'obj'; ro.write_text('x'); ro.chmod(0o444)
+    wjobs=[{'id':'old_done','status':'done','created':0,'updated':now-3*day},
+           {'id':'new_done','status':'done','created':0,'updated':now-1*day},
+           {'id':'old_failed','status':'failed','created':0,'updated':now-3*day},
+           {'id':'cur','status':'done','created':0,'updated':0},
+           {'id':'run','status':'running','created':0,'updated':0},
+           {'id':'gone','status':'done','created':0,'updated':0}]
+    assert module.cleanup_workspaces({},wjobs,'cur',now)==['old_done']
+    assert sorted(x.name for x in (module.BASE/'workspace').iterdir())==['cur','new_done','old_failed','run']
+print('PASS: serial execution, failure pause, next cycle, duplicate prevention, completion, notify, cleanup')

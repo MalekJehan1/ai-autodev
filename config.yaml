@@ -54,6 +54,9 @@ google_ai_studio:
 
 continuous:
   enabled: true
+  quota_retry_seconds: 1800             # espera base quando todos os provedores estao sem quota
+  workspace_retention_days: 2           # workspaces de jobs concluidos (ja publicados)
+  failed_workspace_retention_days: 14   # jobs com falha: mantidos para diagnostico
   anchor_job_id: 655e8fbc2702
   repo: https://github.com/MalekJehan1/LMI.git
   instruction: 'Leia TODO.md, README.md e docs/mvp-decisions.md. Escolha ate tres

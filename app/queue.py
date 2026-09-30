@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from .orchestrator import Job, run_pipeline, resume_pipeline
+from .orchestrator import TEST_COMMAND_MARK, Job, run_pipeline, resume_pipeline
 
 log = logging.getLogger("queue")
 
@@ -122,6 +122,18 @@ def reconcile_startup():
         con.close()
 
 
+def test_command_from_logs(lines):
+    """The suite command: the phase 3 marker, or (older logs) the first command
+    run in the first phase 3. The latest `$ ` line may be an agent's grep."""
+    marked = [l[len(TEST_COMMAND_MARK):] for l in lines if l.startswith(TEST_COMMAND_MARK)]
+    if marked:
+        return marked[-1]
+    phase3 = next((i for i, l in enumerate(lines) if "--- FASE 3" in l), None)
+    if phase3 is None:
+        return None
+    return next((l[2:] for l in lines[phase3:] if l.startswith("$ ")), None)
+
+
 def resume(job_id):
     with _lock:
         con = _db()
@@ -132,8 +144,8 @@ def resume(job_id):
         if any(job.status == "running" for job in _jobs.values()):
             con.close()
             raise ValueError("Aguarde o job ativo antes de retomar")
-        log_rows = con.execute("SELECT line FROM logs WHERE job=? ORDER BY id DESC", (job_id,)).fetchall()
-        command = next((line[0][2:] for line in log_rows if line[0].startswith("$ ")), None)
+        lines = [r[0] for r in con.execute("SELECT line FROM logs WHERE job=? ORDER BY id", (job_id,)).fetchall()]
+        command = test_command_from_logs(lines)
         if not command:
             con.close()
             raise ValueError("Comando de teste nao encontrado para retomada")

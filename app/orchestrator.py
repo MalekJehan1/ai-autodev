@@ -8,6 +8,9 @@ from .tools.sandbox import Sandbox
 
 log = logging.getLogger("orchestrator")
 
+# Logged at the start of phase 3 so a resume reruns the real suite, not an agent command.
+TEST_COMMAND_MARK = "comando de teste: "
+
 
 def sh(cmd: str, cwd: str) -> str:
     r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
@@ -132,6 +135,7 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
     log = job.log
     if test_command:
         log("--- FASE 3: TESTES + CORRECAO ---")
+        log(f"{TEST_COMMAND_MARK}{test_command}")
         for attempt in range(1, CONFIG["limits"]["max_fix_attempts"] + 1):
             job._check_cancel()
             ok, out = agents.run_tests(test_command, job.sandbox)

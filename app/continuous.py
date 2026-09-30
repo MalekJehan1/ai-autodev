@@ -47,7 +47,8 @@ def tick(config, state, request=api):
         error = current.get('error') or current['status']
         transient = any(word in error.lower() for word in
                         ('timeout', 'timed out', '429', '503', 'rate limit', 'quota', 'limite de uso',
-                         'jsondecodeerror', 'sem objeto json', 'api: limite de iteracoes'))
+                         'jsondecodeerror', 'sem objeto json', 'api: limite de iteracoes',
+                         'resposta vazia'))
         retries = state.setdefault('retries', {})
         retry = retries.setdefault(job_id, {'count': 0, 'after': 0})
         if transient and current['status'] == 'failed' and retry['count'] < 3:

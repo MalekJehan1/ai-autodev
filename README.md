@@ -136,3 +136,25 @@ Quota esgotada suspende chamadas ao provedor por 30 minutos no processo, evitand
 tentativas repetidas por tarefa. OpenRouter continua exclusivamente gratuito como
 ultima alternativa. Modelos novos dependem da disponibilidade da conta e do CLI;
 falhas de modelo usam a proxima alternativa. Testes/revisao continuam obrigatorios.
+
+## Claude (assinatura) via Claude Code CLI
+
+O backend `claude` roda `claude -p` com a assinatura do Claude, sem API paga:
+`ANTHROPIC_API_KEY` e removida do ambiente do processo. Autenticacao unica:
+
+```
+claude setup-token
+```
+
+Coloque o token gerado em `CLAUDE_CODE_OAUTH_TOKEN` no `.env` e reinicie o servidor.
+O executavel vem do PATH, de `claude.exe` no config ou da copia do app desktop.
+Sem login, o candidato falha com aviso e a rota segue para a proxima alternativa.
+
+Escalonamento de custo em `routing.profiles`: Haiku para easy/planner, Sonnet para
+medium/hard/reviewer/fixer; Opus so como ultimo recurso em hard e no fixer a partir da
+3a tentativa (`min_attempt: 3`). Resposta vazia ou JSON invalido no planner/reviewer
+passa para o proximo candidato em vez de derrubar o job.
+
+`read_file` pagina arquivos maiores que `max_output_chars` (parametro `offset`) e
+`write_file` recusa sobrescrever arquivo lido so parcialmente, ou encolher em mais de 30%
+um arquivo grande. Isso evita truncar arquivos como o TODO.md.

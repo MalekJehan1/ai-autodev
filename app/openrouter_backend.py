@@ -19,7 +19,13 @@ def openrouter_run(stage, workdir, prompt, log_fn):
 def tool_agent_run(model, stage, workdir, prompt, log_fn):
     messages = [{"role": "user", "content": prompt}]
     if stage in ("planner", "reviewer"):
-        return chat(model, messages, json_mode=True).content
+        # The free router may pick a reasoning model that returns content=None.
+        for _ in range(3):
+            content = chat(model, messages, json_mode=True).content
+            if content and content.strip():
+                return content
+            log_fn("OpenRouter: resposta vazia; tentando novamente")
+        raise RuntimeError("OpenRouter retornou resposta vazia")
     sandbox = Sandbox(workdir, log_fn=log_fn)
     messages.insert(0, {"role": "system", "content":
         "Use as ferramentas para implementar e verificar a tarefa. Nao faca commit, push ou PR. "

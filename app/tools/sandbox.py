@@ -11,6 +11,8 @@ class Sandbox:
     def __init__(self, workdir: str, log_fn=None):
         self.workdir = os.path.abspath(workdir)
         self.log = log_fn or (lambda *a: None)
+        # Files read only partially: overwriting them from a truncated view loses content.
+        self._partial = set()
 
     def _safe_path(self, path: str) -> str:
         p = os.path.abspath(os.path.join(self.workdir, path))
@@ -54,15 +56,34 @@ class Sandbox:
             if script_path:
                 os.unlink(script_path)
 
-    def read(self, path: str) -> str:
+    def read(self, path: str, offset: int = 0) -> str:
+        max_chars = CONFIG["limits"]["max_output_chars"]
         p = self._safe_path(path)
         if os.path.isdir(p):
-            return "\n".join(sorted(os.listdir(p)))[: CONFIG["limits"]["max_output_chars"]]
+            return "\n".join(sorted(os.listdir(p)))[:max_chars]
         with open(p, encoding="utf-8", errors="replace") as f:
-            return f.read()[: CONFIG["limits"]["max_output_chars"]]
+            text = f.read()
+        offset = max(0, int(offset or 0))
+        chunk = text[offset:offset + max_chars]
+        end = offset + len(chunk)
+        if end >= len(text):
+            self._partial.discard(p)
+            return chunk if offset == 0 else chunk + f"\n[FIM: caracteres {offset}-{end} de {len(text)}]"
+        self._partial.add(p)
+        return chunk + (f"\n[TRUNCADO: caracteres {offset}-{end} de {len(text)}. "
+                        f"Leia o resto com read_file offset={end}. Nao sobrescreva este arquivo "
+                        "com write_file a partir de uma leitura parcial; para editar trechos use shell.]")
 
     def write(self, path: str, content: str) -> str:
         p = self._safe_path(path)
+        if p in self._partial:
+            return ("ERRO: arquivo lido apenas parcialmente; write_file apagaria o conteudo nao lido. "
+                    "Leia todos os trechos (offset) ou edite o trecho via shell.")
+        if os.path.isfile(p):
+            size = os.path.getsize(p)
+            if size > CONFIG["limits"]["max_output_chars"] and len(content.encode("utf-8")) < size * 0.7:
+                return (f"ERRO: write_file reduziria {path} de {size} para {len(content)} caracteres; "
+                        "provavel perda de conteudo. Edite o trecho via shell em vez de reescrever o arquivo.")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
@@ -94,9 +115,11 @@ TOOLS_SCHEMA = [
         }, "required": ["command"]}}},
     {"type": "function", "function": {
         "name": "read_file",
-        "description": "Le um arquivo (ou lista um diretorio). Caminho relativo a raiz do projeto.",
+        "description": "Le um arquivo (ou lista um diretorio). Caminho relativo a raiz do projeto. "
+                       "Arquivos grandes vem em trechos: use offset para continuar.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"},
+            "offset": {"type": "integer", "description": "caractere inicial (padrao 0)"},
         }, "required": ["path"]}}},
     {"type": "function", "function": {
         "name": "write_file",
@@ -123,7 +146,7 @@ def execute_tool(sandbox: Sandbox, name: str, args: dict) -> str:
         if name == "shell":
             return sandbox.run(args["command"])
         if name == "read_file":
-            return sandbox.read(args["path"])
+            return sandbox.read(args["path"], args.get("offset", 0))
         if name == "write_file":
             return sandbox.write(args["path"], args["content"])
         if name == "list_tree":

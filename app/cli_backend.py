@@ -113,8 +113,67 @@ def opencode_run(workdir: str, prompt: str, model: str | None = None,
         os.unlink(prompt_file.name)
 
 
-def extract_json(text: str) -> dict:
+def _claude_exe() -> str:
+    """Claude Code CLI: config, PATH, or the copy bundled with the desktop app."""
+    import glob
+    configured = CONFIG.get("claude", {}).get("exe")
+    if configured and os.path.isfile(configured):
+        return configured
+    if shutil.which("claude"):
+        return _exe("claude")
+    pattern = os.path.join(os.getenv("APPDATA", ""), "Claude", "claude-code", "*", "claude.exe")
+
+    def version(path):
+        name = os.path.basename(os.path.dirname(path))
+        return tuple(int(p) if p.isdigit() else 0 for p in name.split("."))
+    found = sorted(glob.glob(pattern), key=version)
+    if not found:
+        raise RuntimeError("CLI 'claude' nao encontrada (PATH, claude.exe no config ou app desktop)")
+    return found[-1]
+
+
+def claude_exec(workdir: str, prompt: str, model: str | None = None,
+                timeout: int | None = None, log_fn=None, effort: str | None = None) -> str:
     import json as _json
+    timeout = timeout or CONFIG["limits"]["agent_timeout"]
+    argv = [_claude_exe(), "-p", "--output-format", "json", "--no-session-persistence",
+            "--dangerously-skip-permissions"]
+    if model:
+        argv += ["--model", model]
+    if effort:
+        if effort not in ("low", "medium", "high"):
+            raise ValueError("esforco Claude invalido")
+        argv += ["--effort", effort]
+    # Force the subscription login (CLAUDE_CODE_OAUTH_TOKEN / claude login), never paid API billing.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("ANTHROPIC_API_KEY", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_ENTRYPOINT")}
+    (log_fn or log.info)(f"claude -p ({model or 'default'}) em {workdir}")
+    try:
+        r = subprocess.run(argv, cwd=workdir, capture_output=True, text=True, timeout=timeout,
+                           input=prompt, encoding="utf-8", errors="replace", env=env)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"claude -p excedeu {timeout}s")
+    out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
+    try:
+        data = _json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        data = None
+    if not isinstance(data, dict):
+        _raise_for_failure("claude -p falhou", r.returncode, out)
+    result = data.get("result") or ""
+    if data.get("is_error") or r.returncode != 0:
+        if "not logged in" in result.lower() or "/login" in result:
+            raise RuntimeError("claude -p sem login: rode 'claude setup-token' e defina CLAUDE_CODE_OAUTH_TOKEN no .env")
+        _raise_for_failure("claude -p falhou", r.returncode, f"{result}\n{out}")
+    if not result.strip():
+        raise RuntimeError("claude -p retornou resposta vazia")
+    return result.strip()
+
+
+def extract_json(text: str | None) -> dict:
+    import json as _json
+    if not text or not text.strip():
+        raise ValueError("resposta vazia do modelo (sem JSON)")
     t = text.strip()
     if t.startswith("```"):
         lines = t.splitlines()

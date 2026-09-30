@@ -5,20 +5,50 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app import agents, routing
 from app.llm import CONFIG
-from app.cli_backend import RateLimitError
+from app.cli_backend import RateLimitError, extract_json
 
 assert routing.difficulty({'difficulty':'easy'})=='easy'
 assert routing.difficulty({'difficulty':'medium'})=='medium'
 assert routing.difficulty({})=='hard'
 assert routing.routes(CONFIG,'coder','easy')[0]['model']=='opencode-go/mimo-v2.6-flash'
-with patch.object(agents,'opencode_run',side_effect=RateLimitError('quota')), patch.object(agents,'codex_exec',return_value='OK') as codex:
+with patch.object(agents,'opencode_run',side_effect=RateLimitError('quota')), patch.object(agents,'codex_exec',return_value='OK') as codex, patch.object(agents,'claude_exec') as claude:
     assert agents._cli_call('coder','.', 'test', level='easy')=='OK'
     assert codex.call_args.kwargs['model']=='gpt-6-luna'
     assert codex.call_args.kwargs['effort']=='low'
+    claude.assert_not_called()
 assert not routing.available('opencode')
 with patch.object(agents,'opencode_run') as go, patch.object(agents,'codex_exec',return_value='OK') as codex:
     assert agents._cli_call('coder','.', 'test', level='hard')=='OK'
     go.assert_not_called()
     assert codex.call_args.kwargs['effort']=='high'
 routing.COOLDOWNS.clear()
-print('PASS: classification, economical models, effort, quota fallback and cooldown')
+
+# Codex sem quota -> Claude leve (Haiku) no planner, antes dos modelos caros.
+with patch.object(agents,'codex_exec',side_effect=RateLimitError('quota')), patch.object(agents,'claude_exec',return_value='{"tasks": []}') as claude:
+    assert agents._cli_call('planner','.', 'x', parse=extract_json)=={'tasks': []}
+    assert claude.call_args.kwargs['model']=='haiku'
+routing.COOLDOWNS.clear()
+
+# JSON invalido/vazio passa para o proximo candidato em vez de derrubar o job.
+with patch.object(agents,'codex_exec',return_value=''), patch.object(agents,'claude_exec',return_value='{"approved": true}') as claude:
+    assert agents._cli_call('reviewer','.', 'x', parse=extract_json)=={'approved': True}
+    assert claude.call_args.kwargs['model']=='sonnet'
+try:
+    extract_json(None)
+    raise AssertionError('extract_json(None) deveria falhar com ValueError')
+except ValueError:
+    pass
+
+# Opus so entra no fixer a partir da 3a tentativa.
+def models_tried(attempt):
+    tried=[]
+    def fail(*a,**k):
+        tried.append(k['model']); raise RuntimeError('x')
+    with patch.object(agents,'codex_exec',side_effect=fail), patch.object(agents,'opencode_run',side_effect=fail), patch.object(agents,'claude_exec',side_effect=fail), patch.dict(CONFIG['openrouter'],{'enabled':False}):
+        try: agents._cli_call('fixer','.', 'x', attempt=attempt)
+        except RuntimeError: pass
+    return tried
+assert 'opus' not in models_tried(1)
+assert models_tried(3)[-1]=='opus'
+routing.COOLDOWNS.clear()
+print('PASS: classification, economical models, claude fallback, opus escalation, invalid JSON fallback')

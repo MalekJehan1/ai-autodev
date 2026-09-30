@@ -66,6 +66,9 @@ continuous:
 
 routing:
   quota_cooldown_seconds: 1800
+  # Ordem = prioridade: modelos leves primeiro, caros so como escalonamento.
+  # backend claude usa o Claude Code CLI com a assinatura (CLAUDE_CODE_OAUTH_TOKEN), nunca API paga.
+  # min_attempt: candidato so entra a partir dessa tentativa de correcao (fixer).
   profiles:
     easy:
     - backend: opencode
@@ -75,9 +78,14 @@ routing:
     - backend: codex
       model: gpt-6-luna
       effort: low
+    - backend: claude
+      model: haiku
     medium:
     - backend: codex
       model: gpt-6-sol
+      effort: medium
+    - backend: claude
+      model: sonnet
       effort: medium
     - backend: opencode
       model: opencode-go/qwen3.7-plus
@@ -88,14 +96,22 @@ routing:
     - backend: codex
       model: gpt-6.1-sol
       effort: high
+    - backend: claude
+      model: sonnet
+      effort: high
     - backend: opencode
       model: opencode-go/deepseek-v4-pro
     - backend: opencode
       model: opencode-go/qwen3.8-max
+    - backend: claude
+      model: opus
+      effort: high
     planner:
     - backend: codex
       model: gpt-6-luna
       effort: medium
+    - backend: claude
+      model: haiku
     - backend: opencode
       model: opencode-go/qwen3.8-flash
     - backend: codex
@@ -105,11 +121,25 @@ routing:
     - backend: codex
       model: gpt-6.1-sol
       effort: medium
+    - backend: claude
+      model: sonnet
+      effort: medium
     - backend: opencode
       model: opencode-go/qwen3.7-plus
     fixer:
     - backend: codex
       model: gpt-6.1-sol
       effort: high
+    - backend: claude
+      model: sonnet
+      effort: high
     - backend: opencode
       model: opencode-go/deepseek-v4-pro
+    - backend: claude
+      model: opus
+      effort: high
+      min_attempt: 3
+
+# Claude Code CLI. exe vazio = PATH ou a copia do app desktop (%APPDATA%/Claude/claude-code/<versao>).
+claude:
+  exe: ""

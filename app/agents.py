@@ -2,7 +2,7 @@ import json
 import logging
 import os
 
-from .cli_backend import RateLimitError, codex_exec, extract_json, opencode_run
+from .cli_backend import RateLimitError, claude_exec, codex_exec, extract_json, opencode_run
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
 from .routing import routes, difficulty, available, exhausted
@@ -14,13 +14,20 @@ CLI = CONFIG.get("cli", {})
 
 
 def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None,
-              backend: str | None = None, model: str | None = None, level: str | None = None) -> str:
+              backend: str | None = None, model: str | None = None, level: str | None = None,
+              attempt: int = 1, parse=None):
+    """Try profile candidates in order (cheap first). `parse` validates the output;
+    a parse failure moves on to the next candidate instead of failing the job.
+    Candidates with `min_attempt` (expensive models) only run on later fix attempts."""
     logf = log_fn or log.info
+    parse = parse or (lambda out: out)
     candidates = routes(CONFIG, stage, level)
     if candidates:
         last = None
         for candidate in candidates:
             be = candidate["backend"]
+            if attempt < candidate.get("min_attempt", 1):
+                continue
             if not available(be):
                 logf(f"{be}: quota em cooldown; usando alternativa")
                 continue
@@ -29,20 +36,22 @@ def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None,
             logf(f"perfil {level or stage}: {be}/{md} esforco={effort or 'padrao'}")
             try:
                 if be == "codex":
-                    return codex_exec(workdir, prompt, model=md, log_fn=logf, effort=effort)
+                    return parse(codex_exec(workdir, prompt, model=md, log_fn=logf, effort=effort))
                 if be == "opencode":
-                    return opencode_run(workdir, prompt, model=md, log_fn=logf)
+                    return parse(opencode_run(workdir, prompt, model=md, log_fn=logf))
+                if be == "claude":
+                    return parse(claude_exec(workdir, prompt, model=md, log_fn=logf, effort=effort))
                 raise ValueError("backend de perfil desconhecido")
             except RateLimitError as exc:
                 last = exc
                 exhausted(be, CONFIG.get("routing", {}).get("quota_cooldown_seconds", 1800))
                 logf(f"{be}: quota esgotada; cooldown ativado")
-            except (RuntimeError, OSError) as exc:
+            except (RuntimeError, OSError, ValueError) as exc:
                 last = exc
-                logf(f"modelo indisponivel ({type(exc).__name__}); usando alternativa")
+                logf(f"{be}/{md} falhou ({type(exc).__name__}: {str(exc)[:200]}); usando alternativa")
         if CONFIG.get("openrouter", {}).get("enabled") and os.getenv("OPENROUTER_API_KEY"):
             from .openrouter_backend import openrouter_run
-            return openrouter_run(stage, workdir, prompt, logf)
+            return parse(openrouter_run(stage, workdir, prompt, logf))
         raise last or RateLimitError("provedores em cooldown de quota")
     backend = backend or CLI.get(f"{stage}_backend", "codex")
     model = model if model is not None else (CLI.get(f"{stage}_model") or None)
@@ -99,8 +108,8 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
     if BACKEND == "cli":
         out = _cli_call("planner", workdir or ".",
                         f"{system}\n\n{user}\n\nIMPORTANTE: sua resposta final deve conter APENAS o JSON.",
-                        log_fn=log_fn)
-        return extract_json(out)
+                        log_fn=log_fn, parse=extract_json)
+        return out if isinstance(out, dict) else extract_json(out)
     return chat_json(model_for("planner"), [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
@@ -178,7 +187,7 @@ def fix_failures(test_output: str, sandbox: Sandbox, attempt: int) -> str:
             "Rode os testes novamente ate passarem. Nao faca git commit.\n\n"
             f"SAIDA DA FALHA (tentativa {attempt}):\n{test_output[-12000:]}"
         )
-        return _cli_call("fixer", sandbox.workdir, prompt, log_fn=sandbox.log)[:4000]
+        return _cli_call("fixer", sandbox.workdir, prompt, log_fn=sandbox.log, attempt=attempt)[:4000]
 
     system = (
         "Voce e um engenheiro autonomo. Os testes do projeto falharam. Use as tools para "
@@ -220,8 +229,8 @@ def review(diff: str, instruction: str, workdir: str = None, log_fn=None) -> dic
     )
     user = f"INSTRUCAO:\n{instruction}\n\nDIFF:\n{diff[:60000]}"
     if BACKEND == "cli":
-        out = _cli_call("reviewer", workdir or ".", f"{system}\n\n{user}", log_fn=log_fn)
-        return extract_json(out)
+        out = _cli_call("reviewer", workdir or ".", f"{system}\n\n{user}", log_fn=log_fn, parse=extract_json)
+        return out if isinstance(out, dict) else extract_json(out)
     return chat_json(model_for("reviewer"), [
         {"role": "system", "content": system},
         {"role": "user", "content": user},

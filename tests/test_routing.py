@@ -24,10 +24,10 @@ with patch.object(agents,'opencode_run') as go, patch.object(agents,'codex_exec'
     assert codex.call_args.kwargs['effort']=='high'
 routing.COOLDOWNS.clear()
 
-# Codex sem quota -> Claude leve (Haiku) no planner, antes dos modelos caros.
+# Planner: Sonnet primeiro (uma chamada por ciclo, define todo o resto).
 with patch.object(agents,'codex_exec',side_effect=RateLimitError('quota')), patch.object(agents,'claude_exec',return_value='{"tasks": []}') as claude:
     assert agents._cli_call('planner','.', 'x', parse=extract_json)=={'tasks': []}
-    assert claude.call_args.kwargs['model']=='haiku'
+    assert claude.call_args.kwargs['model']=='sonnet'
 routing.COOLDOWNS.clear()
 
 # JSON invalido/vazio passa para o proximo candidato em vez de derrubar o job.
@@ -50,6 +50,8 @@ def models_tried(attempt):
         except RuntimeError: pass
     return tried
 assert 'opus' not in models_tried(1)
-assert models_tried(3)[-1]=='opus'
+assert models_tried(2)[:2]==['gpt-6.1-sol','opus']
+assert [c['model'] for c in routing.routes(CONFIG,'coder','hard')][:2]==['gpt-6.1-sol','opus']
+assert routing.routes(CONFIG,'planner')[0]['model']=='sonnet'
 routing.COOLDOWNS.clear()
 print('PASS: classification, economical models, claude fallback, opus escalation, invalid JSON fallback')

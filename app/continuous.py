@@ -49,6 +49,12 @@ def tick(config, state, request=api):
         state.update(status='blocked', error='Job acompanhado nao encontrado')
         return
     state['job_id'] = job_id
+    if current['status'] == 'cancelled':
+        # A manual cancel skips this cycle; stopping the loop is continuous.enabled: false.
+        created = request('/jobs', {'repo': config['repo'], 'instruction': config['instruction']})
+        state.update(job_id=created['job_id'], status='working', error=None)
+        log.info('Ciclo %s cancelado; novo ciclo %s', job_id, created['job_id'])
+        return
     if current['status'] != 'done':
         error = current.get('error') or current['status']
         transient = any(word in error.lower() for word in

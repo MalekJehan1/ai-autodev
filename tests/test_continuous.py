@@ -80,4 +80,9 @@ with tempfile.TemporaryDirectory() as tmp:
     module.tick(cfg,state,api); assert state['status']=='retry_wait'
     state['retries']['anchor']['after']=1
     module.tick(cfg,state,retry_api); assert state['status']=='working'
+    # Manual cancel skips to a new cycle instead of blocking.
+    calls.clear()
+    jobs[:]=[{'id':'anchor','repo':'repo','created':1,'status':'cancelled'}]
+    state={'job_id':'anchor'}; module.tick(cfg,state,api)
+    assert state['status']=='working' and state['job_id']=='next' and len(calls)==1
 print('PASS: serial execution, failure pause, next cycle, duplicate prevention, completion, notify, cleanup')

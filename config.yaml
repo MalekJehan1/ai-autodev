@@ -4,9 +4,11 @@ backend: cli
 
 cli:
   coder_backend: codex
-  coder_model: ""            # vazio = default do plano (gpt-5.x-codex)
+  coder_model: gpt-6.1-sol
   fixer_backend: codex
-  fixer_model: ""
+  fixer_model: gpt-6.1-sol
+  easy_coder_backend: opencode     # somente tarefas "easy" do planner
+  easy_coder_model: opencode-go/qwen3.8-max
   planner_backend: opencode
   planner_model: opencode-go/qwen3.8-max
   reviewer_backend: opencode
@@ -30,8 +32,34 @@ limits:
 git:
   auto_commit: true
   branch_prefix: "ai/"
-  create_pr: true            # requer gh CLI autenticado no host
+  create_pr: false
+  direct_push: true          # commit e push na branch base, sem PR
+  base_branch: ""           # vazio = branch padrao do repositorio clonado
+  user_name: "Malek Jehani"
+  user_email: "malek.r.j@hotmail.com"
 
 pipeline:
   test_command: ""           # vazio = planner descobre
   allow_network: true
+
+# Fonte adicional quando Codex e opencode atingirem limites de uso.
+# O backend bloqueia qualquer modelo diferente do router gratuito.
+openrouter:
+  enabled: true
+  model: openrouter/free
+
+google_ai_studio:
+  enabled: true
+  model: gemini/gemini-2.5-flash-lite
+
+continuous:
+  enabled: true
+  anchor_job_id: 655e8fbc2702
+  repo: https://github.com/MalekJehan1/LMI.git
+  instruction: 'Leia TODO.md, README.md e docs/mvp-decisions.md. Escolha ate tres
+    proximas tarefas implementaveis mais criticas do MVP pendentes no TODO. Siga as
+    Regras para o executor e as decisoes existentes. Nao amplie escopo. Implemente,
+    escreva e rode testes e atualize TODO honestamente. Nao invente evidencias de
+    testes manuais, pessoas ou equipamentos reais. Se nao restar trabalho implementavel,
+    o planner deve retornar tasks: [] e explicar bloqueios na analysis. Nao faca commit
+    ou push: o orquestrador faz apos validacoes.'

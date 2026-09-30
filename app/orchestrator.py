@@ -14,6 +14,36 @@ def sh(cmd: str, cwd: str) -> str:
     return r.stdout + r.stderr
 
 
+def git(args: list[str], cwd: str) -> str:
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        raise RuntimeError(f"git {args[0]} falhou: {r.stdout}{r.stderr}")
+    return r.stdout.strip()
+
+
+def base_branch(cwd):
+    configured = CONFIG["git"].get("base_branch")
+    if configured:
+        return configured
+    ref = git(["symbolic-ref", "refs/remotes/origin/HEAD"], cwd)
+    return ref.removeprefix("refs/remotes/origin/")
+
+
+def resume_pipeline(job, test_command):
+    job.status = "running"
+    job.log("RETOMADA: preservando codigo, repetindo testes e revisao antes de publicar")
+    if not os.path.isdir(os.path.join(job.dir, ".git")):
+        raise RuntimeError("workspace original ausente")
+    gcfg = CONFIG["git"]
+    branch = base_branch(job.dir) if gcfg.get("direct_push") else git(["branch", "--show-current"], job.dir)
+    git(["checkout", branch], job.dir)
+    for field, setting in (("user_name", "user.name"), ("user_email", "user.email")):
+        if gcfg.get(field):
+            git(["config", setting, gcfg[field]], job.dir)
+    finish_pipeline(job, test_command, branch, [], [])
+
+
 class Job:
     def __init__(self, job_id: str, repo: str, instruction: str, base_dir: str, log_fn):
         self.id = job_id
@@ -44,12 +74,10 @@ def run_pipeline(job: Job):
     if job.repo:
         if os.path.isdir(os.path.join(job.dir, ".git")):
             log("repo ja clonado, fazendo pull")
-            sh("git pull --ff-only", job.dir)
+            git(["pull", "--ff-only"], job.dir)
         else:
             log(f"clonando {job.repo}")
-            out = sh(f'git clone --depth 50 "{job.repo}" .', job.dir)
-            if not os.path.isdir(os.path.join(job.dir, ".git")):
-                raise RuntimeError(f"clone falhou: {out}")
+            git(["clone", "--depth", "50", "--", job.repo, "."], job.dir)
 
     tree = job.sandbox.list_tree()
     job._check_cancel()
@@ -57,6 +85,7 @@ def run_pipeline(job: Job):
     log("--- FASE 1: PLANEJAMENTO ---")
     plan = agents.plan(job.instruction, tree, workdir=job.dir, log_fn=log)
     tasks = plan.get("tasks", [])
+    job.no_tasks_planned = not tasks
     log(f"plano: {len(tasks)} tarefas | analise: {plan.get('analysis', '')[:300]}")
     for t in tasks:
         log(f"  [{t['id']}] {t['title']}")
@@ -65,7 +94,21 @@ def run_pipeline(job: Job):
 
     branch = f"{gcfg['branch_prefix']}{job.id}"
     if os.path.isdir(os.path.join(job.dir, ".git")):
-        sh(f"git checkout -B {branch}", job.dir)
+        if gcfg.get("direct_push", False):
+            branch = base_branch(job.dir)
+            if not branch:
+                raise RuntimeError("configure git.base_branch para um checkout detached")
+            git(["check-ref-format", "--branch", branch], job.dir)
+            git(["checkout", branch], job.dir)
+        else:
+            git(["checkout", "-B", branch], job.dir)
+        if gcfg.get("user_name"):
+            git(["config", "user.name", gcfg["user_name"]], job.dir)
+        if gcfg.get("user_email"):
+            git(["config", "user.email", gcfg["user_email"]], job.dir)
+        if gcfg.get("auto_commit"):
+            git(["var", "GIT_AUTHOR_IDENT"], job.dir)
+            git(["var", "GIT_COMMITTER_IDENT"], job.dir)
 
     summaries = []
     for t in tasks:
@@ -77,6 +120,12 @@ def run_pipeline(job: Job):
         summaries.append(f"#{t['id']}: {summary[:500]}")
         log(f"tarefa #{t['id']} concluida: {summary[:300]}")
 
+    finish_pipeline(job, test_command, branch, tasks, summaries)
+
+
+def finish_pipeline(job, test_command, branch, tasks, summaries):
+    gcfg = CONFIG["git"]
+    log = job.log
     if test_command:
         log("--- FASE 3: TESTES + CORRECAO ---")
         for attempt in range(1, CONFIG["limits"]["max_fix_attempts"] + 1):
@@ -102,21 +151,41 @@ def run_pipeline(job: Job):
             agents.code_task({"id": "fix", "title": "Ajustes da revisao",
                               "detail": rv["fix_instruction"], "verify": "rodar os testes"},
                              job.sandbox, job.instruction)
-            if test_command:
-                ok, out = agents.run_tests(test_command, job.sandbox)
-                if not ok:
-                    agents.fix_failures(out, job.sandbox, 1)
+            diff = git(["diff", "HEAD"], job.dir) + git(["status", "--porcelain"], job.dir)
+            rv = agents.review(diff, job.instruction, workdir=job.dir, log_fn=log)
+
+        if not rv.get("approved", False):
+            raise RuntimeError(f"revisao nao aprovou as alteracoes: {rv.get('issues', '')}")
+        # Valida o estado final, incluindo alteracoes feitas pela revisao.
+        if test_command:
+            ok, out = agents.run_tests(test_command, job.sandbox)
+            if not ok:
+                raise RuntimeError(f"testes finais falharam: {out[-3000:]}")
 
         if gcfg["auto_commit"]:
+            job._check_cancel()
             log("--- FASE 5: COMMIT ---")
-            sh("git add -A", job.dir)
-            msg = f"ai({job.id}): {job.instruction[:72].replace(chr(34), '')}"
-            sh(f'git -c user.name=ai-autodev -c user.email=ai@autodev.local commit -m "{msg}"', job.dir)
-            if gcfg.get("create_pr"):
-                sh(f"git push -u origin {branch}", job.dir)
-                pr = sh(f'gh pr create --fill --base main --head {branch}', job.dir)
-                log(f"PR: {pr[-500:]}")
+            git(["add", "-A"], job.dir)
+            if git(["diff", "--cached", "--name-only"], job.dir):
+                msg = (rv.get("commit_message") or "").strip()
+                if not msg:
+                    titles = "; ".join(str(t.get("title", ""))[:50] for t in tasks[:3])
+                    msg = f"feat: {titles or job.instruction[:60]}"[:120]
+                log(git(["commit", "-m", msg], job.dir))
+                if gcfg.get("direct_push", False):
+                    job._check_cancel()
+                    git(["push", "origin", f"HEAD:refs/heads/{branch}"], job.dir)
+                    log(f"commit enviado automaticamente para {branch}")
+                elif gcfg.get("create_pr"):
+                    git(["push", "-u", "origin", branch], job.dir)
+                    pr = subprocess.run(
+                        ["gh", "pr", "create", "--fill", "--base", gcfg.get("base_branch") or "main",
+                         "--head", branch], cwd=job.dir, capture_output=True, text=True, check=True)
+                    log(f"PR: {pr.stdout[-500:]}")
+            else:
+                log("sem alteracoes para commitar")
 
     job.status = "done"
-    job.result = {"tasks": len(tasks), "summaries": summaries, "test_command": test_command}
+    job.result = {"tasks": len(tasks), "summaries": summaries, "test_command": test_command,
+                  "no_tasks_planned": getattr(job, "no_tasks_planned", False)}
     log(f"=== JOB {job.id} CONCLUIDO ===")

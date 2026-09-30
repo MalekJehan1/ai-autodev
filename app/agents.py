@@ -1,7 +1,8 @@
 import json
 import logging
+import os
 
-from .cli_backend import codex_exec, extract_json, opencode_run
+from .cli_backend import RateLimitError, codex_exec, extract_json, opencode_run
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
 
@@ -11,17 +12,53 @@ BACKEND = CONFIG.get("backend", "api")
 CLI = CONFIG.get("cli", {})
 
 
-def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None) -> str:
-    backend = CLI.get(f"{stage}_backend", "codex")
-    model = CLI.get(f"{stage}_model") or None
+def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None,
+              backend: str | None = None, model: str | None = None) -> str:
+    logf = log_fn or log.info
+    backend = backend or CLI.get(f"{stage}_backend", "codex")
+    model = model if model is not None else (CLI.get(f"{stage}_model") or None)
+    if backend == "gemini":
+        from .google_backend import google_run
+        try:
+            return google_run(stage, workdir, prompt, logf)
+        except Exception as exc:
+            logf(f"AVISO: Google indisponivel ({type(exc).__name__}); usando opencode/Codex")
+            backend = "opencode"
+            model = CLI.get("planner_model") or None
+    if backend == "openrouter":
+        from .openrouter_backend import openrouter_run
+        return openrouter_run(stage, workdir, prompt, logf)
     if backend == "codex":
-        return codex_exec(workdir, prompt, model=model, log_fn=log_fn)
-    return opencode_run(workdir, prompt, model=model, log_fn=log_fn)
+        fallback = ("opencode", CLI.get("planner_model") or None)
+    else:
+        fallback = ("codex", None)
+    last = None
+    for be, md in ((backend, model), fallback):
+        try:
+            if be == "codex":
+                return codex_exec(workdir, prompt, model=md, log_fn=logf)
+            return opencode_run(workdir, prompt, model=md, log_fn=logf)
+        except (RuntimeError, OSError) as e:
+            last = e
+            logf(f"AVISO: backend '{be}' indisponivel ({type(e).__name__}); tentando alternativa")
+    if CONFIG.get("openrouter", {}).get("enabled") and os.getenv("OPENROUTER_API_KEY"):
+        from .openrouter_backend import openrouter_run
+        logf("AVISO: backends CLI sem quota -> OpenRouter gratuito")
+        return openrouter_run(stage, workdir, prompt, logf)
+    raise last
+
+
+def _is_easy(task: dict) -> bool:
+    return str(task.get("difficulty", "")).strip().lower() == "easy"
 
 
 def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
     fmt = ('{"analysis": "...", "test_command": "comando que valida o projeto (ou vazio)", '
-           '"tasks": [{"id": 1, "title": "...", "detail": "criterios de aceite objetivos", "verify": "como verificar"}]}')
+           '"tasks": [{"id": 1, "title": "...", "detail": "criterios de aceite objetivos", '
+           '"verify": "como verificar", "difficulty": "easy|hard"}]}\n'
+           'difficulty: "easy" = tarefa mecanica, poucos arquivos, sem decisoes de arquitetura '
+           '(docs, marcacao de TODO, wiring simples, renomear, ajustes de configuracao); '
+           '"hard" = logica nova, tempo real, concorrencia, testes complexos ou multi-arquivos.')
     system = (
         "Voce e um tech lead. Receba uma instrucao e a arvore de arquivos de um projeto "
         "e produza um plano de execucao autonomo. Quebre em tarefas pequenas, ordenadas e "
@@ -42,6 +79,11 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
 
 def code_task(task: dict, sandbox: Sandbox, context: str) -> str:
     if BACKEND == "cli":
+        easy = _is_easy(task)
+        be = CLI.get("easy_coder_backend") if easy else None
+        md = CLI.get("easy_coder_model") if easy else None
+        if easy:
+            sandbox.log(f"tarefa #{task['id']} easy -> backend {be or 'opencode'}/{md or 'go'}")
         prompt = (
             "Voce e um engenheiro de software senior trabalhando de forma 100% autonoma neste repositorio.\n"
             "Regras: siga o estilo e as convencoes do codigo existente (leia README/TODO e arquivos vizinhos); "
@@ -52,7 +94,8 @@ def code_task(task: dict, sandbox: Sandbox, context: str) -> str:
             f"VERIFICACAO: {task.get('verify', 'rodar os testes do projeto')}\n\n"
             "Ao final, resuma em poucas linhas o que foi feito e como foi verificado."
         )
-        return _cli_call("coder", sandbox.workdir, prompt, log_fn=sandbox.log)[:4000]
+        return _cli_call("coder", sandbox.workdir, prompt, log_fn=sandbox.log,
+                         backend=be, model=md)[:4000]
 
     system = (
         "Voce e um engenheiro de software senior trabalhando de forma 100% autonoma. "
@@ -141,7 +184,9 @@ def review(diff: str, instruction: str, workdir: str = None, log_fn=None) -> dic
         "Voce e um code reviewer rigoroso. Analise o diff e a instrucao original. "
         "So reprove por problemas reais: bugs, seguranca, requisitos nao atendidos. Nao reprove por estilo.\n"
         'Responda SOMENTE um objeto JSON valido, sem markdown: '
-        '{"approved": true/false, "issues": ["..."], "fix_instruction": "..."}'
+        '{"approved": true/false, "issues": ["..."], "fix_instruction": "...", '
+        '"commit_message": "mensagem conventional commit em portugues descrevendo o diff: '
+        'assunto ate 72 chars (tipo(escopo): resumo) + corpo opcional com bullets das principais mudancas"}'
     )
     user = f"INSTRUCAO:\n{instruction}\n\nDIFF:\n{diff[:60000]}"
     if BACKEND == "cli":

@@ -41,7 +41,14 @@ curl http://localhost:8000/jobs/<id>/logs?since=42 # log incremental (polling)
 curl -X POST http://localhost:8000/jobs/<id>/cancel
 ```
 
-O resultado fica em `workspace/<job_id>/` com commit no branch `ai/<job_id>` (e PR se `git.create_pr: true` + `GITHUB_TOKEN`).
+O resultado fica em `workspace/<job_id>/`. A configuracao atual faz commit como
+`Malek Jehani <malek.r.j@hotmail.com>` e push direto na branch base, sem abrir PR.
+`git.base_branch` vazio usa a branch padrao do clone; preencha para escolher outra.
+O push usa a autenticacao Git ja configurada no host. Protecoes da branch continuam
+sendo respeitadas: se o push for recusado, o job falha e conserva o commit local.
+Testes finais e revisao automatica devem passar antes do commit.
+Para voltar ao fluxo de PR, use `direct_push: false` e `create_pr: true`.
+Reinicie o servidor apos alterar o codigo ou o config.yaml.
 
 ## Configuração (config.yaml)
 
@@ -51,7 +58,10 @@ O resultado fica em `workspace/<job_id>/` com commit no branch `ai/<job_id>` (e 
 | `limits.max_agent_iterations` | passos máximos do agente por tarefa |
 | `limits.max_fix_attempts` | ciclos teste→correção antes de falhar |
 | `pipeline.test_command` | força o comando de teste (vazio = o planner descobre) |
-| `git.create_pr` | cria PR via `gh` ao final |
+| `git.create_pr` | cria PR via `gh` quando `direct_push` esta desativado |
+| `git.direct_push` | envia o commit automaticamente para a branch base, sem PR |
+| `git.base_branch` | branch destino; vazio usa a branch do clone |
+| `git.user_name/user_email` | identidade do autor e committer |
 
 ## Arquitetura
 
@@ -79,3 +89,37 @@ Proteja a porta 8000 (firewall/reverse proxy com auth) — a API não tem autent
 - Tools de arquivo são presas ao diretório do job (path traversal bloqueado)
 - O container isola o shell do host; para isolamento total, rode jobs em containers ephemera (ex.: firejail/gVisor) ou uma VM dedicada
 - **Não aponte para produção**: o agente roda `git push` e comandos shell arbitrários dentro do workspace
+
+## OpenRouter gratuito
+
+Configure `OPENROUTER_API_KEY` no `.env` (ignorado pelo Git).
+`openrouter.enabled: true` adiciona o OpenRouter como terceiro recurso quando
+Codex e opencode atingirem limites. O backend usa exclusivamente `openrouter/free`
+e bloqueia outros modelos. Planejamento/revisao usam JSON; codigo/correcao usam
+as ferramentas locais do AutoDev. Para selecionar diretamente em uma etapa,
+defina `cli.<etapa>_backend: openrouter` (planner, reviewer, coder ou fixer).
+Os limites e a disponibilidade do plano gratuito continuam sendo aplicados.
+Reinicie o servidor para carregar a integracao e a chave.
+
+## Google AI Studio para tarefas simples
+
+`GEMINI_API_KEY` fica no `.env`. Somente tarefas classificadas exatamente como
+`easy` pelo planner usam o Gemini 2.5 Flash-Lite. Tarefas complexas continuam no
+Codex. Se o Google recusar a chave ou atingir quota, a tarefa volta para
+opencode/Codex (e o OpenRouter gratuito continua como alternativa).
+O Flash-Lite oferece free tier, mas a cobranca depende do projeto Google:
+mantenha o projeto sem billing para usar somente a quota gratuita.
+Reinicie o servidor para carregar essa configuracao.
+
+## Desenvolvimento continuo nativo
+
+`continuous.enabled` ativa o controlador do proprio AutoDev. Ele acompanha o job
+atual e inicia o proximo ciclo imediatamente apos concluir, com ate tres tarefas
+implementaveis do TODO. Nao depende do Codex aberto nem de agendamentos externos.
+Estado persistente: `data/continuous.json`; logs: `data/continuous.log`.
+O controlador inicia junto do servidor e usa lock para evitar instancias duplicadas.
+Em falha, pausa com status `blocked` preservando o workspace; nao repete jobs
+automaticamente nem sobrescreve codigo. Sem trabalho implementavel, fica `complete`.
+Depois de resolver um bloqueio, ajuste o estado para `working` com o job retomado.
+Consulta: `GET /continuous` (apos reiniciar o servidor). Desative com
+`continuous.enabled: false` sem reiniciar; o controlador rele o arquivo.

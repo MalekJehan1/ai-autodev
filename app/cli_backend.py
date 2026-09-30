@@ -8,6 +8,22 @@ from .llm import CONFIG
 
 log = logging.getLogger("cli")
 
+_RATE_PATTERNS = (
+    "rate limit", "usage limit", "quota", "429", "credit balance",
+    "limit reached", "exceeded your", "too many requests", "insufficient_quota",
+)
+
+
+class RateLimitError(RuntimeError):
+    pass
+
+
+def _raise_for_failure(prefix: str, code: int, out: str):
+    low = out.lower()
+    if any(p in low for p in _RATE_PATTERNS):
+        raise RateLimitError(f"{prefix} (exit {code}): limite de uso detectado: {out[-1500:]}")
+    raise RuntimeError(f"{prefix} (exit {code}): {out[-3000:]}")
+
 
 def _exe(name: str) -> str:
     path = shutil.which(name)
@@ -62,7 +78,7 @@ def codex_exec(workdir: str, prompt: str, model: str | None = None,
         except OSError:
             final = ""
         if code != 0:
-            raise RuntimeError(f"codex exec falhou (exit {code}): {out[-3000:]}")
+            _raise_for_failure("codex exec falhou", code, out)
         return final or out[-5000:]
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"codex exec excedeu {timeout}s")
@@ -73,18 +89,24 @@ def codex_exec(workdir: str, prompt: str, model: str | None = None,
 def opencode_run(workdir: str, prompt: str, model: str | None = None,
                  timeout: int | None = None, log_fn=None) -> str:
     timeout = timeout or CONFIG["limits"]["agent_timeout"]
-    argv = [_exe("opencode"), "run", "--auto"]
+    argv = [_exe("opencode"), "run", "--standalone", "--auto"]
     if model:
         argv += ["-m", model]
-    argv.append(prompt)
+    prompt_file = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8")
+    with prompt_file:
+        prompt_file.write(prompt)
+    argv += ["--file", prompt_file.name,
+             "Execute as instrucoes completas do arquivo anexado. Respeite o formato de resposta solicitado."]
     (log_fn or log.info)(f"opencode run ({model or 'default'}) em {workdir}")
     try:
         code, out = _run(argv, workdir, timeout)
         if code != 0:
-            raise RuntimeError(f"opencode run falhou (exit {code}): {out[-3000:]}")
+            _raise_for_failure("opencode run falhou", code, out)
         return out.strip()
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"opencode run excedeu {timeout}s")
+    finally:
+        os.unlink(prompt_file.name)
 
 
 def extract_json(text: str) -> dict:
@@ -94,7 +116,25 @@ def extract_json(text: str) -> dict:
         lines = t.splitlines()
         lines = [l for l in lines if not l.strip().startswith("```")]
         t = "\n".join(lines)
-    start, end = t.find("{"), t.rfind("}")
-    if start == -1 or end == -1:
-        raise ValueError(f"sem JSON na resposta: {text[:500]}")
-    return _json.loads(t[start:end + 1])
+    decoder = _json.JSONDecoder()
+    candidates = []
+    offset = 0
+    while offset < len(t):
+        start = t.find("{", offset)
+        if start < 0:
+            break
+        try:
+            obj, length = decoder.raw_decode(t[start:])
+        except _json.JSONDecodeError:
+            offset = start + 1
+            continue
+        if isinstance(obj, dict):
+            candidates.append(obj)
+        offset = start + length
+    # Ignore CLI metadata and quoted tool output; prefer the final stage response.
+    for obj in reversed(candidates):
+        if isinstance(obj.get("approved"), bool) or isinstance(obj.get("tasks"), list):
+            return obj
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ValueError("sem objeto JSON de planejamento/revisao valido na resposta")

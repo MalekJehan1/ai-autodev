@@ -47,3 +47,26 @@ def cancel(job_id: str):
     if not queue.cancel(job_id):
         raise HTTPException(409, "job nao esta rodando")
     return {"ok": True}
+
+
+@app.on_event("startup")
+def recover_statuses():
+    queue.reconcile_startup()
+    from .continuous import start_controller
+    start_controller()
+
+
+@app.post("/jobs/{job_id}/resume")
+def resume_job(job_id: str):
+    try:
+        queue.resume(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"job_id": job_id, "status": "queued", "resume_from": "tests_review"}
+
+
+@app.get("/continuous")
+def continuous_status():
+    import json
+    from .continuous import STATE
+    return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"status": "starting"}

@@ -1,5 +1,8 @@
 import os
 import subprocess
+import re
+import shutil
+import tempfile
 
 from ..llm import CONFIG
 
@@ -19,9 +22,25 @@ class Sandbox:
         timeout = timeout or CONFIG["limits"]["shell_timeout"]
         max_chars = CONFIG["limits"]["max_output_chars"]
         self.log(f"$ {command}")
+        script_path = None
         try:
+            argv = command
+            use_shell = True
+            if os.name == "nt" and re.search(
+                r"\$(?:env:|ErrorActionPreference|LASTEXITCODE)|\b(?:Push-Location|Pop-Location|Write-Host|Set-Location)\b",
+                command, re.IGNORECASE,
+            ) and not re.match(r"^\s*(?:powershell|pwsh)(?:\.exe)?\s", command, re.IGNORECASE):
+                # Preserve multiline scripts and quoting without Windows argv limits.
+                with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False,
+                                                 encoding="utf-8-sig") as script:
+                    script.write(command + "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n")
+                    script_path = script.name
+                argv = [shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe",
+                        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", script_path]
+                use_shell = False
             r = subprocess.run(
-                command, shell=True, cwd=self.workdir,
+                argv, shell=use_shell, cwd=self.workdir,
                 capture_output=True, text=True, timeout=timeout,
             )
             out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
@@ -31,6 +50,9 @@ class Sandbox:
         except subprocess.TimeoutExpired:
             self.log(f"[timeout {timeout}s]")
             return f"ERRO: comando excedeu {timeout}s (timeout)"
+        finally:
+            if script_path:
+                os.unlink(script_path)
 
     def read(self, path: str) -> str:
         p = self._safe_path(path)

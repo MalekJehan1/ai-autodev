@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from .orchestrator import Job, run_pipeline
+from .orchestrator import Job, run_pipeline, resume_pipeline
 
 log = logging.getLogger("queue")
 
@@ -15,6 +15,7 @@ WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "works
 
 _lock = threading.Lock()
 _jobs: dict[str, Job] = {}
+_execution_lock = threading.Lock()
 
 
 def _db() -> sqlite3.Connection:
@@ -63,13 +64,17 @@ def submit(repo: str, instruction: str) -> str:
     return job_id
 
 
-def _worker(job_id: str, repo: str, instruction: str):
+def _worker(job_id: str, repo: str, instruction: str, resume_test_command=None):
     def run():
         job = Job(job_id, repo, instruction, WORKSPACE, log_fn=lambda l: add_log(job_id, l))
         _jobs[job_id] = job
         _update(job_id, status="running")
         try:
-            run_pipeline(job)
+            with _execution_lock:
+                if resume_test_command is None:
+                    run_pipeline(job)
+                else:
+                    resume_pipeline(job, resume_test_command)
         except InterruptedError as e:
             job.status = "cancelled"
             job.error = str(e)
@@ -105,3 +110,35 @@ def get_logs(job_id: str, since: int = 0) -> list[dict]:
     rows = con.execute("SELECT id, line, ts FROM logs WHERE job=? AND id>? ORDER BY id", (job_id, since)).fetchall()
     con.close()
     return [{"id": r[0], "line": r[1], "ts": r[2]} for r in rows]
+
+
+def reconcile_startup():
+    # Threads nao sobrevivem ao reinicio: seus registros nao podem continuar running.
+    with _lock:
+        con = _db()
+        con.execute("UPDATE jobs SET status='interrupted', error=?, updated=? WHERE status IN ('running','queued')",
+                    ("Servidor reiniciado; workspace preservado. Retomada explicita necessaria.", time.time()))
+        con.commit()
+        con.close()
+
+
+def resume(job_id):
+    with _lock:
+        con = _db()
+        row = con.execute("SELECT repo,instruction,status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row or row[2] not in ("failed", "interrupted", "cancelled"):
+            con.close()
+            raise ValueError("Job inexistente ou nao esta parado")
+        if any(job.status == "running" for job in _jobs.values()):
+            con.close()
+            raise ValueError("Aguarde o job ativo antes de retomar")
+        log_rows = con.execute("SELECT line FROM logs WHERE job=? ORDER BY id DESC", (job_id,)).fetchall()
+        command = next((line[0][2:] for line in log_rows if line[0].startswith("$ ")), None)
+        if not command:
+            con.close()
+            raise ValueError("Comando de teste nao encontrado para retomada")
+        con.execute("UPDATE jobs SET status='queued',error=NULL,updated=? WHERE id=?", (time.time(),job_id))
+        con.commit()
+        con.close()
+    _worker(job_id,row[0],row[1],resume_test_command=command)
+    return job_id

@@ -25,6 +25,21 @@ class LLMError(Exception):
 def chat(model: str, messages: list, tools: list | None = None,
          json_mode: bool = False, temperature: float = 0.2, retries: int = 4):
     kwargs = dict(model=model, messages=messages, temperature=temperature)
+    if model.startswith("gemini/"):
+        if model != "gemini/gemini-2.5-flash-lite":
+            raise LLMError("Google: somente Flash-Lite autorizado para tarefas simples")
+        key = os.getenv("GEMINI_API_KEY")
+        if not key:
+            raise LLMError("GEMINI_API_KEY nao configurada")
+        kwargs.update(api_key=key, timeout=CONFIG["limits"].get("shell_timeout", 600))
+    if model.startswith("openrouter/"):
+        if model != "openrouter/openrouter/free":
+            raise LLMError("OpenRouter: modelo pago ou nao autorizado bloqueado")
+        key = os.getenv("OPENROUTER_API_KEY")
+        if not key:
+            raise LLMError("OPENROUTER_API_KEY nao configurada")
+        kwargs.update(api_key=key, api_base="https://openrouter.ai/api/v1",
+                      timeout=CONFIG["limits"].get("shell_timeout", 600))
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"
@@ -40,14 +55,12 @@ def chat(model: str, messages: list, tools: list | None = None,
                 log.info("tokens model=%s in=%s out=%s", model,
                          usage.prompt_tokens, usage.completion_tokens)
             return resp.choices[0].message
-        except litellm.BudgetError as e:
-            raise LLMError(f"orcamento excedido: {e}")
         except Exception as e:
             last = e
             wait = 2 ** attempt
-            log.warning("falha (%s) tentativa %d/%d, aguardando %ds", e, attempt + 1, retries, wait)
+            log.warning("falha (%s) tentativa %d/%d, aguardando %ds", type(e).__name__, attempt + 1, retries, wait)
             time.sleep(wait)
-    raise LLMError(f"todas as tentativas falharam: {last}")
+    raise LLMError(f"todas as tentativas falharam: {type(last).__name__}") from None
 
 
 def chat_json(model: str, messages: list) -> dict:

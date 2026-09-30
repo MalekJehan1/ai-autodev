@@ -90,7 +90,7 @@ def _is_easy(task: dict) -> bool:
     return str(task.get("difficulty", "")).strip().lower() == "easy"
 
 
-def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
+def plan(instruction: str, tree: str, workdir: str = None, log_fn=None, stage: str = "planner") -> dict:
     fmt = ('{"analysis": "...", "test_command": "comando que valida o projeto (ou vazio)", '
            '"tasks": [{"id": 1, "title": "...", "detail": "criterios de aceite objetivos", '
            '"verify": "como verificar", "difficulty": "easy|medium|hard"}]}\n'
@@ -106,7 +106,7 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
     )
     user = f"INSTRUCAO:\n{instruction}\n\nARVORE DO PROJETO:\n{tree[:15000]}"
     if BACKEND == "cli":
-        out = _cli_call("planner", workdir or ".",
+        out = _cli_call(stage, workdir or ".",
                         f"{system}\n\n{user}\n\nIMPORTANTE: sua resposta final deve conter APENAS o JSON.",
                         log_fn=log_fn, parse=extract_json)
         return out if isinstance(out, dict) else extract_json(out)

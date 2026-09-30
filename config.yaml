@@ -120,6 +120,17 @@ routing:
     - backend: codex
       model: gpt-6.1-sol
       effort: medium
+    # Usado so quando o planner leve responde 0 tarefas (isso encerra o loop continuo).
+    planner_confirm:
+    - backend: claude
+      model: sonnet
+      effort: high
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: medium
+    - backend: claude
+      model: opus
+      effort: high
     reviewer:
     - backend: codex
       model: gpt-6.1-sol

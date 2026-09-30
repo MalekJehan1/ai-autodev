@@ -11,6 +11,7 @@ assert routing.difficulty({'difficulty':'easy'})=='easy'
 assert routing.difficulty({'difficulty':'medium'})=='medium'
 assert routing.difficulty({})=='hard'
 assert routing.routes(CONFIG,'coder','easy')[0]['model']=='opencode-go/mimo-v2.6-flash'
+assert [c['model'] for c in routing.routes(CONFIG,'planner_confirm')]==['sonnet','gpt-6.1-sol','opus']
 with patch.object(agents,'opencode_run',side_effect=RateLimitError('quota')), patch.object(agents,'codex_exec',return_value='OK') as codex, patch.object(agents,'claude_exec') as claude:
     assert agents._cli_call('coder','.', 'test', level='easy')=='OK'
     assert codex.call_args.kwargs['model']=='gpt-6-luna'

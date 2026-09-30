@@ -92,6 +92,11 @@ def run_pipeline(job: Job):
     log("--- FASE 1: PLANEJAMENTO ---")
     plan = agents.plan(job.instruction, tree, workdir=job.dir, log_fn=log)
     tasks = plan.get("tasks", [])
+    if not tasks and CONFIG.get("routing", {}).get("profiles", {}).get("planner_confirm"):
+        # "Nothing left" stops the continuous loop: never trust the cheap planner alone.
+        log(f"planner sem tarefas ({plan.get('analysis', '')[:200]}); confirmando com modelo mais forte")
+        plan = agents.plan(job.instruction, tree, workdir=job.dir, log_fn=log, stage="planner_confirm")
+        tasks = plan.get("tasks", [])
     job.no_tasks_planned = not tasks
     log(f"plano: {len(tasks)} tarefas | analise: {plan.get('analysis', '')[:300]}")
     for t in tasks:

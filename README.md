@@ -123,3 +123,16 @@ automaticamente nem sobrescreve codigo. Sem trabalho implementavel, fica `comple
 Depois de resolver um bloqueio, ajuste o estado para `working` com o job retomado.
 Consulta: `GET /continuous` (apos reiniciar o servidor). Desative com
 `continuous.enabled: false` sem reiniciar; o controlador rele o arquivo.
+
+## Perfis de modelos
+
+O planner classifica tarefas como easy, medium ou hard. `routing.profiles` define
+uma lista de alternativas por tarefa/etapa. Tarefas desconhecidas usam hard.
+Easy: MiMo Flash/Qwen Flash e Codex Luna low. Medium: Codex Sol medium/Qwen Plus.
+Hard e fixer: Codex 6.1 Sol high/DeepSeek Pro. Planner: Luna medium/Qwen Flash.
+Revisao: 6.1 Sol medium/Qwen Plus. GO usa esforco padrao porque variantes por modelo
+nao foram confirmadas; Codex recebe model_reasoning_effort explicitamente.
+Quota esgotada suspende chamadas ao provedor por 30 minutos no processo, evitando
+tentativas repetidas por tarefa. OpenRouter continua exclusivamente gratuito como
+ultima alternativa. Modelos novos dependem da disponibilidade da conta e do CLI;
+falhas de modelo usam a proxima alternativa. Testes/revisao continuam obrigatorios.

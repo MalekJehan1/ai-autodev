@@ -60,12 +60,16 @@ def _run(argv: list, cwd: str, timeout: int, stdin_text: str | None = None) -> t
 
 
 def codex_exec(workdir: str, prompt: str, model: str | None = None,
-               timeout: int | None = None, log_fn=None) -> str:
+               timeout: int | None = None, log_fn=None, effort: str | None = None) -> str:
     timeout = timeout or CONFIG["limits"]["agent_timeout"]
     argv = [_exe("codex"), "exec", "--dangerously-bypass-approvals-and-sandbox",
             "--skip-git-repo-check", "--color", "never", "-C", os.path.abspath(workdir)]
     if model:
         argv += ["-m", model]
+    if effort:
+        if effort not in ("low", "medium", "high"):
+            raise ValueError("esforco Codex invalido")
+        argv += ["-c", f'model_reasoning_effort="{effort}"']
     last = tempfile.NamedTemporaryFile("r", suffix=".md", delete=False, encoding="utf-8")
     last.close()
     argv += ["-o", last.name, "-"]

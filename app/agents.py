@@ -5,6 +5,7 @@ import os
 from .cli_backend import RateLimitError, codex_exec, extract_json, opencode_run
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
+from .routing import routes, difficulty, available, exhausted
 
 log = logging.getLogger("agents")
 
@@ -13,8 +14,36 @@ CLI = CONFIG.get("cli", {})
 
 
 def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None,
-              backend: str | None = None, model: str | None = None) -> str:
+              backend: str | None = None, model: str | None = None, level: str | None = None) -> str:
     logf = log_fn or log.info
+    candidates = routes(CONFIG, stage, level)
+    if candidates:
+        last = None
+        for candidate in candidates:
+            be = candidate["backend"]
+            if not available(be):
+                logf(f"{be}: quota em cooldown; usando alternativa")
+                continue
+            md = candidate["model"]
+            effort = candidate.get("effort")
+            logf(f"perfil {level or stage}: {be}/{md} esforco={effort or 'padrao'}")
+            try:
+                if be == "codex":
+                    return codex_exec(workdir, prompt, model=md, log_fn=logf, effort=effort)
+                if be == "opencode":
+                    return opencode_run(workdir, prompt, model=md, log_fn=logf)
+                raise ValueError("backend de perfil desconhecido")
+            except RateLimitError as exc:
+                last = exc
+                exhausted(be, CONFIG.get("routing", {}).get("quota_cooldown_seconds", 1800))
+                logf(f"{be}: quota esgotada; cooldown ativado")
+            except (RuntimeError, OSError) as exc:
+                last = exc
+                logf(f"modelo indisponivel ({type(exc).__name__}); usando alternativa")
+        if CONFIG.get("openrouter", {}).get("enabled") and os.getenv("OPENROUTER_API_KEY"):
+            from .openrouter_backend import openrouter_run
+            return openrouter_run(stage, workdir, prompt, logf)
+        raise last or RateLimitError("provedores em cooldown de quota")
     backend = backend or CLI.get(f"{stage}_backend", "codex")
     model = model if model is not None else (CLI.get(f"{stage}_model") or None)
     if backend == "gemini":
@@ -55,10 +84,11 @@ def _is_easy(task: dict) -> bool:
 def plan(instruction: str, tree: str, workdir: str = None, log_fn=None) -> dict:
     fmt = ('{"analysis": "...", "test_command": "comando que valida o projeto (ou vazio)", '
            '"tasks": [{"id": 1, "title": "...", "detail": "criterios de aceite objetivos", '
-           '"verify": "como verificar", "difficulty": "easy|hard"}]}\n'
+           '"verify": "como verificar", "difficulty": "easy|medium|hard"}]}\n'
            'difficulty: "easy" = tarefa mecanica, poucos arquivos, sem decisoes de arquitetura '
            '(docs, marcacao de TODO, wiring simples, renomear, ajustes de configuracao); '
-           '"hard" = logica nova, tempo real, concorrencia, testes complexos ou multi-arquivos.')
+           '"medium" = implementacao localizada e testes comuns; '
+           '"hard" = seguranca, arquitetura, logica nova, tempo real, concorrencia, testes complexos ou multi-arquivos.')
     system = (
         "Voce e um tech lead. Receba uma instrucao e a arvore de arquivos de um projeto "
         "e produza um plano de execucao autonomo. Quebre em tarefas pequenas, ordenadas e "
@@ -95,7 +125,7 @@ def code_task(task: dict, sandbox: Sandbox, context: str) -> str:
             "Ao final, resuma em poucas linhas o que foi feito e como foi verificado."
         )
         return _cli_call("coder", sandbox.workdir, prompt, log_fn=sandbox.log,
-                         backend=be, model=md)[:4000]
+                         backend=be, model=md, level=difficulty(task))[:4000]
 
     system = (
         "Voce e um engenheiro de software senior trabalhando de forma 100% autonoma. "

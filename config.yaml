@@ -8,11 +8,11 @@ cli:
   fixer_backend: codex
   fixer_model: gpt-6.1-sol
   easy_coder_backend: opencode     # somente tarefas "easy" do planner
-  easy_coder_model: opencode-go/qwen3.8-max
+  easy_coder_model: opencode-go/qwen3.8-flash
   planner_backend: opencode
-  planner_model: opencode-go/qwen3.8-max
+  planner_model: opencode-go/qwen3.8-flash
   reviewer_backend: opencode
-  reviewer_model: opencode-go/qwen3.8-max
+  reviewer_model: opencode-go/qwen3.8-flash
 
 # Modelos por estagio (usados somente com backend: api) via LiteLLM:
 #   openai/gpt-4o | anthropic/claude-sonnet-4-5 | google/gemini-2.5-pro | ollama/...
@@ -63,3 +63,53 @@ continuous:
     testes manuais, pessoas ou equipamentos reais. Se nao restar trabalho implementavel,
     o planner deve retornar tasks: [] e explicar bloqueios na analysis. Nao faca commit
     ou push: o orquestrador faz apos validacoes.'
+
+routing:
+  quota_cooldown_seconds: 1800
+  profiles:
+    easy:
+    - backend: opencode
+      model: opencode-go/mimo-v2.6-flash
+    - backend: opencode
+      model: opencode-go/qwen3.8-flash
+    - backend: codex
+      model: gpt-6-luna
+      effort: low
+    medium:
+    - backend: codex
+      model: gpt-6-sol
+      effort: medium
+    - backend: opencode
+      model: opencode-go/qwen3.7-plus
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: medium
+    hard:
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: high
+    - backend: opencode
+      model: opencode-go/deepseek-v4-pro
+    - backend: opencode
+      model: opencode-go/qwen3.8-max
+    planner:
+    - backend: codex
+      model: gpt-6-luna
+      effort: medium
+    - backend: opencode
+      model: opencode-go/qwen3.8-flash
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: medium
+    reviewer:
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: medium
+    - backend: opencode
+      model: opencode-go/qwen3.7-plus
+    fixer:
+    - backend: codex
+      model: gpt-6.1-sol
+      effort: high
+    - backend: opencode
+      model: opencode-go/deepseek-v4-pro

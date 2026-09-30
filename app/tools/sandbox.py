@@ -1,0 +1,113 @@
+import os
+import subprocess
+
+from ..llm import CONFIG
+
+
+class Sandbox:
+    def __init__(self, workdir: str, log_fn=None):
+        self.workdir = os.path.abspath(workdir)
+        self.log = log_fn or (lambda *a: None)
+
+    def _safe_path(self, path: str) -> str:
+        p = os.path.abspath(os.path.join(self.workdir, path))
+        if not p.startswith(self.workdir):
+            raise PermissionError(f"caminho fora do projeto: {path}")
+        return p
+
+    def run(self, command: str, timeout: int | None = None) -> str:
+        timeout = timeout or CONFIG["limits"]["shell_timeout"]
+        max_chars = CONFIG["limits"]["max_output_chars"]
+        self.log(f"$ {command}")
+        try:
+            r = subprocess.run(
+                command, shell=True, cwd=self.workdir,
+                capture_output=True, text=True, timeout=timeout,
+            )
+            out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
+            out = out[:max_chars]
+            self.log(f"[exit={r.returncode}] {out[-2000:]}")
+            return f"exit_code={r.returncode}\n{out}"
+        except subprocess.TimeoutExpired:
+            self.log(f"[timeout {timeout}s]")
+            return f"ERRO: comando excedeu {timeout}s (timeout)"
+
+    def read(self, path: str) -> str:
+        p = self._safe_path(path)
+        if os.path.isdir(p):
+            return "\n".join(sorted(os.listdir(p)))[: CONFIG["limits"]["max_output_chars"]]
+        with open(p, encoding="utf-8", errors="replace") as f:
+            return f.read()[: CONFIG["limits"]["max_output_chars"]]
+
+    def write(self, path: str, content: str) -> str:
+        p = self._safe_path(path)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+        self.log(f"write {path} ({len(content)} chars)")
+        return f"ok: {path} gravado"
+
+    def list_tree(self) -> str:
+        lines = []
+        skip = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+        for root, dirs, files in os.walk(self.workdir):
+            dirs[:] = [d for d in dirs if d not in skip]
+            depth = root[len(self.workdir):].count(os.sep)
+            if depth > 4:
+                dirs.clear()
+                continue
+            for f in files:
+                lines.append(os.path.join(root, f)[len(self.workdir) + 1:])
+            if len(lines) > 2000:
+                break
+        return "\n".join(lines[:2000])
+
+
+TOOLS_SCHEMA = [
+    {"type": "function", "function": {
+        "name": "shell",
+        "description": "Executa comando shell na raiz do projeto. Use para instalar deps, rodar testes, git, buscas (rg/grep).",
+        "parameters": {"type": "object", "properties": {
+            "command": {"type": "string"},
+        }, "required": ["command"]}}},
+    {"type": "function", "function": {
+        "name": "read_file",
+        "description": "Le um arquivo (ou lista um diretorio). Caminho relativo a raiz do projeto.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+        }, "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "write_file",
+        "description": "Cria ou sobrescreve um arquivo com o conteudo completo.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "content": {"type": "string"},
+        }, "required": ["path", "content"]}}},
+    {"type": "function", "function": {
+        "name": "list_tree",
+        "description": "Lista a arvore de arquivos do projeto.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "done",
+        "description": "Chame quando a tarefa estiver completa, com um resumo do que foi feito.",
+        "parameters": {"type": "object", "properties": {
+            "summary": {"type": "string"},
+        }, "required": ["summary"]}}},
+]
+
+
+def execute_tool(sandbox: Sandbox, name: str, args: dict) -> str:
+    try:
+        if name == "shell":
+            return sandbox.run(args["command"])
+        if name == "read_file":
+            return sandbox.read(args["path"])
+        if name == "write_file":
+            return sandbox.write(args["path"], args["content"])
+        if name == "list_tree":
+            return sandbox.list_tree()
+        if name == "done":
+            return "DONE:" + args.get("summary", "")
+        return f"ERRO: tool desconhecida {name}"
+    except Exception as e:
+        return f"ERRO: {e}"

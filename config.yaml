@@ -1,0 +1,37 @@
+# Backend: "cli" usa Codex (plano OpenAI) + opencode run (plano GO), sem custo de API.
+#          "api" usa LiteLLM com chaves no .env.
+backend: cli
+
+cli:
+  coder_backend: codex
+  coder_model: ""            # vazio = default do plano (gpt-5.x-codex)
+  fixer_backend: codex
+  fixer_model: ""
+  planner_backend: opencode
+  planner_model: opencode-go/qwen3.8-max
+  reviewer_backend: opencode
+  reviewer_model: opencode-go/qwen3.8-max
+
+# Modelos por estagio (usados somente com backend: api) via LiteLLM:
+#   openai/gpt-4o | anthropic/claude-sonnet-4-5 | google/gemini-2.5-pro | ollama/...
+models:
+  planner: anthropic/claude-sonnet-4-5
+  coder: openai/gpt-4o
+  reviewer: google/gemini-2.5-pro
+  tester: openai/gpt-4o-mini
+
+limits:
+  max_agent_iterations: 40   # (backend api) passos maximos do agente por tarefa
+  max_fix_attempts: 5        # ciclos teste->correcao antes de falhar o job
+  shell_timeout: 600         # segundos por comando shell direto
+  agent_timeout: 5400        # segundos por chamada de agente CLI (codex/opencode)
+  max_output_chars: 20000
+
+git:
+  auto_commit: true
+  branch_prefix: "ai/"
+  create_pr: true            # requer gh CLI autenticado no host
+
+pipeline:
+  test_command: ""           # vazio = planner descobre
+  allow_network: true

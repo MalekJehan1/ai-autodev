@@ -1,0 +1,107 @@
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+import uuid
+
+from .orchestrator import Job, run_pipeline
+
+log = logging.getLogger("queue")
+
+DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "jobs.db")
+WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "workspace"))
+
+_lock = threading.Lock()
+_jobs: dict[str, Job] = {}
+
+
+def _db() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    c = sqlite3.connect(DB_PATH)
+    c.execute("""CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY, repo TEXT, instruction TEXT,
+        status TEXT, error TEXT, result TEXT,
+        created REAL, updated REAL)""")
+    c.execute("CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT, line TEXT, ts REAL)")
+    return c
+
+
+def add_log(job_id: str, line: str):
+    line = str(line)
+    with _lock:
+        con = _db()
+        con.execute("INSERT INTO logs (job, line, ts) VALUES (?,?,?)", (job_id, line, time.time()))
+        con.commit()
+        con.close()
+    try:
+        print(f"[{job_id[:8]}] {line}", flush=True)
+    except OSError:
+        pass
+
+
+def _update(job_id: str, **fields):
+    with _lock:
+        con = _db()
+        fields["updated"] = time.time()
+        sets = ", ".join(f"{k}=?" for k in fields)
+        con.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id))
+        con.commit()
+        con.close()
+
+
+def submit(repo: str, instruction: str) -> str:
+    job_id = uuid.uuid4().hex[:12]
+    with _lock:
+        con = _db()
+        con.execute("INSERT INTO jobs (id, repo, instruction, status, created, updated) VALUES (?,?,?,?,?,?)",
+                    (job_id, repo, instruction, "queued", time.time(), time.time()))
+        con.commit()
+        con.close()
+    _worker(job_id, repo, instruction)
+    return job_id
+
+
+def _worker(job_id: str, repo: str, instruction: str):
+    def run():
+        job = Job(job_id, repo, instruction, WORKSPACE, log_fn=lambda l: add_log(job_id, l))
+        _jobs[job_id] = job
+        _update(job_id, status="running")
+        try:
+            run_pipeline(job)
+        except InterruptedError as e:
+            job.status = "cancelled"
+            job.error = str(e)
+        except Exception as e:
+            log.exception("job %s falhou", job_id)
+            job.status = "failed"
+            job.error = f"{type(e).__name__}: {e}"
+            add_log(job_id, f"FALHA: {job.error}")
+        _update(job_id, status=job.status, error=job.error,
+                result=json.dumps(job.result) if job.result else None)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+
+
+def cancel(job_id: str) -> bool:
+    job = _jobs.get(job_id)
+    if job and job.status == "running":
+        job.cancelled = True
+        return True
+    return False
+
+
+def list_jobs() -> list[dict]:
+    con = _db()
+    rows = con.execute("SELECT id, repo, instruction, status, error, created, updated FROM jobs ORDER BY created DESC LIMIT 100").fetchall()
+    con.close()
+    return [dict(zip(("id", "repo", "instruction", "status", "error", "created", "updated"), r)) for r in rows]
+
+
+def get_logs(job_id: str, since: int = 0) -> list[dict]:
+    con = _db()
+    rows = con.execute("SELECT id, line, ts FROM logs WHERE job=? AND id>? ORDER BY id", (job_id, since)).fetchall()
+    con.close()
+    return [{"id": r[0], "line": r[1], "ts": r[2]} for r in rows]

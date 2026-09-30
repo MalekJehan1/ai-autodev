@@ -1,0 +1,11 @@
+services:
+  autodev:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      - ./workspace:/srv/ai-autodev/workspace
+      - ./data:/srv/ai-autodev/data
+      - ./config.yaml:/srv/ai-autodev/config.yaml:ro
+    restart: unless-stopped

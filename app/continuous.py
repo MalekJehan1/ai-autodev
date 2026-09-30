@@ -46,7 +46,8 @@ def tick(config, state, request=api):
     if current['status'] != 'done':
         error = current.get('error') or current['status']
         transient = any(word in error.lower() for word in
-                        ('timeout', 'timed out', '429', '503', 'rate limit', 'quota', 'limite de uso'))
+                        ('timeout', 'timed out', '429', '503', 'rate limit', 'quota', 'limite de uso',
+                         'jsondecodeerror', 'sem objeto json', 'api: limite de iteracoes'))
         retries = state.setdefault('retries', {})
         retry = retries.setdefault(job_id, {'count': 0, 'after': 0})
         if transient and current['status'] == 'failed' and retry['count'] < 3:
@@ -62,6 +63,12 @@ def tick(config, state, request=api):
                     retry.update(count=retry['count'] + 1, after=0)
                     state.update(status='working', error=None)
                     log.info('Retomada automatica %s tentativa %s', job_id, retry['count'])
+                    return
+                if phases and any(f'FASE {n}:' in phases[-1] for n in (1, 2)):
+                    request(f'/jobs/{job_id}/retry', {})
+                    retry.update(count=retry['count'] + 1, after=0)
+                    state.update(status='working', error=None)
+                    log.info('Retomada de programacao %s tentativa %s', job_id, retry['count'])
                     return
                 state.update(status='blocked', error=error)
             return

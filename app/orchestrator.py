@@ -73,8 +73,12 @@ def run_pipeline(job: Job):
     os.makedirs(job.dir, exist_ok=True)
     if job.repo:
         if os.path.isdir(os.path.join(job.dir, ".git")):
-            log("repo ja clonado, fazendo pull")
-            git(["pull", "--ff-only"], job.dir)
+            if git(["status", "--porcelain"], job.dir):
+                log("workspace com alteracoes preservadas; replanejando sobre o estado atual sem pull")
+                job.instruction += "\nRECUPERACAO: existem alteracoes locais de uma tentativa anterior. Inspecione e complete o trabalho pendente, preserve o que esta correto e valide o conjunto."
+            else:
+                log("repo ja clonado, fazendo pull")
+                git(["pull", "--ff-only"], job.dir)
         else:
             log(f"clonando {job.repo}")
             git(["clone", "--depth", "50", "--", job.repo, "."], job.dir)

@@ -142,3 +142,19 @@ def resume(job_id):
         con.close()
     _worker(job_id,row[0],row[1],resume_test_command=command)
     return job_id
+
+
+def retry(job_id):
+    with _lock:
+        con = _db()
+        row = con.execute("SELECT repo,instruction,status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row or row[2] not in ("failed", "interrupted"):
+            con.close()
+            raise ValueError("Job nao esta parado")
+        if any(job.status == "running" for job in _jobs.values()):
+            con.close()
+            raise ValueError("Aguarde o job ativo")
+        con.execute("UPDATE jobs SET status='queued',error=NULL,updated=? WHERE id=?", (time.time(),job_id))
+        con.commit(); con.close()
+    _worker(job_id,row[0],row[1])
+    return job_id

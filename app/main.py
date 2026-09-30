@@ -70,3 +70,12 @@ def continuous_status():
     import json
     from .continuous import STATE
     return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"status": "starting"}
+
+
+@app.post("/jobs/{job_id}/retry")
+def retry_job(job_id: str):
+    try:
+        queue.retry(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"job_id": job_id, "status": "queued", "resume_from": "existing_workspace"}

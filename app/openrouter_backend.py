@@ -33,7 +33,14 @@ def tool_agent_run(model, stage, workdir, prompt, log_fn):
             continue
         summary = None
         for tc in calls:
-            result = execute_tool(sandbox, tc.function.name, json.loads(tc.function.arguments or "{}"))
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+                if not isinstance(args, dict):
+                    raise ValueError("argumentos devem ser um objeto")
+            except (json.JSONDecodeError, ValueError, TypeError):
+                result = "ERRO: argumentos invalidos. Repita a ferramenta com um objeto JSON valido e completo."
+            else:
+                result = execute_tool(sandbox, tc.function.name, args)
             if result.startswith("DONE:"):
                 summary = result[5:]
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})

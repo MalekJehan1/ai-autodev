@@ -1,0 +1,27 @@
+import json
+import sys
+import types
+from pathlib import Path
+
+pkg=types.ModuleType('checks'); pkg.__path__=[]; sys.modules['checks']=pkg
+llm=types.ModuleType('checks.llm'); llm.CONFIG={'limits':{'max_agent_iterations':3}}; sys.modules['checks.llm']=llm
+tools=types.ModuleType('checks.tools'); tools.__path__=[]; sys.modules['checks.tools']=tools
+sb=types.ModuleType('checks.tools.sandbox'); sb.Sandbox=lambda *a,**k: object(); sb.TOOLS_SCHEMA=[]
+executed=[]
+sb.execute_tool=lambda sandbox,name,args: executed.append(name) or 'DONE:finished'
+sys.modules['checks.tools.sandbox']=sb
+history=[]
+def chat(model,messages,**kwargs):
+    if not history:
+        args='{"path":"broken"'; name='write_file'
+    else:
+        assert any('argumentos invalidos' in m.get('content','') for m in messages)
+        args='{"summary":"finished"}'; name='done'
+    history.append(name)
+    return types.SimpleNamespace(tool_calls=[types.SimpleNamespace(id=str(len(history)),function=types.SimpleNamespace(name=name,arguments=args))])
+llm.chat=chat; llm.msg_to_dict=lambda msg:{'role':'assistant','content':''}
+module=types.ModuleType('checks.openrouter_backend')
+exec(compile((Path(__file__).resolve().parents[1] / 'app' / 'openrouter_backend.py').read_text(encoding='utf-8'),'backend.py','exec'),module.__dict__)
+assert module.tool_agent_run('free','coder','.','task',print)=='finished'
+assert executed==['done']
+print('PASS: malformed tool rejected without execution, model feedback, corrected call succeeds')

@@ -68,4 +68,16 @@ with tempfile.TemporaryDirectory() as tmp:
            {'id':'gone','status':'done','created':0,'updated':0}]
     assert module.cleanup_workspaces({},wjobs,'cur',now)==['old_done']
     assert sorted(x.name for x in (module.BASE/'workspace').iterdir())==['cur','new_done','old_failed','run']
+    # Fresh install: no history for the repo starts the first cycle instead of blocking.
+    fresh=[]
+    def fresh_api(path,payload=None):
+        if payload: fresh.append(payload); return {'job_id':'first'}
+        return []
+    state={}; module.tick(cfg,state,fresh_api); assert state['job_id']=='first' and len(fresh)==1
+    # Reboot: an interrupted job is resumed automatically, not left blocked.
+    jobs[:]=[{'id':'anchor','repo':'repo','created':1,'status':'interrupted','error':'Servidor reiniciado; workspace preservado.'}]
+    state={'job_id':'anchor'}
+    module.tick(cfg,state,api); assert state['status']=='retry_wait'
+    state['retries']['anchor']['after']=1
+    module.tick(cfg,state,retry_api); assert state['status']=='working'
 print('PASS: serial execution, failure pause, next cycle, duplicate prevention, completion, notify, cleanup')

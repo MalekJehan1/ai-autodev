@@ -40,6 +40,12 @@ def tick(config, state, request=api):
     job_id = state.get('job_id') or config['anchor_job_id']
     current = next((j for j in jobs if j['id'] == job_id), None)
     if current is None:
+        if not any(j['repo'] == config['repo'] for j in jobs):
+            # Fresh install (new VM/container): no history for the repo yet, start the first cycle.
+            created = request('/jobs', {'repo': config['repo'], 'instruction': config['instruction']})
+            state.update(job_id=created['job_id'], status='working', error=None)
+            log.info('Primeiro ciclo %s', created['job_id'])
+            return
         state.update(status='blocked', error='Job acompanhado nao encontrado')
         return
     state['job_id'] = job_id
@@ -51,11 +57,13 @@ def tick(config, state, request=api):
                          'resposta vazia', 'ratelimiterror',
                          # Resuming reruns the fix loop through the next providers (Opus included).
                          'testes nao passaram', 'testes finais falharam', 'revisao nao aprovou'))
+        # Server restart or machine reboot: the thread died mid-job, the workspace is intact.
+        transient = transient or current['status'] == 'interrupted'
         # Every provider out of quota: wait out the quota window instead of minutes.
         quota = any(word in error.lower() for word in ('ratelimiterror', 'quota', 'rate limit', '429'))
         retries = state.setdefault('retries', {})
         retry = retries.setdefault(job_id, {'count': 0, 'after': 0})
-        if transient and current['status'] == 'failed' and retry['count'] < 3:
+        if transient and current['status'] in ('failed', 'interrupted') and retry['count'] < 3:
             if not retry['after']:
                 base = config.get('quota_retry_seconds', 1800) if quota else 60
                 retry['after'] = time.time() + base * (2 ** retry['count'])
@@ -70,7 +78,7 @@ def tick(config, state, request=api):
                     state.update(status='working', error=None)
                     log.info('Retomada automatica %s tentativa %s', job_id, retry['count'])
                     return
-                if phases and any(f'FASE {n}:' in phases[-1] for n in (1, 2)):
+                if not phases or any(f'FASE {n}:' in phases[-1] for n in (1, 2)):
                     request(f'/jobs/{job_id}/retry', {})
                     retry.update(count=retry['count'] + 1, after=0)
                     state.update(status='working', error=None)
@@ -152,7 +160,7 @@ def cleanup_workspaces(config, jobs, current, now=None):
 
 def start_controller():
     cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8'))
-    if not cfg.get('continuous', {}).get('enabled'):
+    if not cfg.get('continuous', {}).get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
         return
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     subprocess.Popen([sys.executable, str(BASE / 'run_continuous.py')], cwd=BASE,
@@ -182,7 +190,7 @@ def run():
     last_cleanup = 0
     while True:
         cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8')).get('continuous', {})
-        if not cfg.get('enabled'):
+        if not cfg.get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
             state['status'] = 'disabled'; save(state); return
         try:
             before = dict(state)

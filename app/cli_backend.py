@@ -121,6 +121,10 @@ def _claude_exe() -> str:
         return configured
     if shutil.which("claude"):
         return _exe("claude")
+    # Native installer location (install.ps1); PATH may be stale in a running server.
+    native = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
+    if os.path.isfile(native):
+        return native
     pattern = os.path.join(os.getenv("APPDATA", ""), "Claude", "claude-code", "*", "claude.exe")
 
     def version(path):

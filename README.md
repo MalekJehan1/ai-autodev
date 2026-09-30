@@ -147,7 +147,8 @@ claude setup-token
 ```
 
 Coloque o token gerado em `CLAUDE_CODE_OAUTH_TOKEN` no `.env` e reinicie o servidor.
-O executavel vem do PATH, de `claude.exe` no config ou da copia do app desktop.
+Instale o CLI nativo (`irm https://claude.ai/install.ps1 | iex`). O executavel vem do PATH,
+de `~/.local/bin/claude.exe`, de `claude.exe` no config ou da copia do app desktop.
 Sem login, o candidato falha com aviso e a rota segue para a proxima alternativa.
 
 Escalonamento de custo em `routing.profiles`: Haiku para easy/planner, Sonnet para

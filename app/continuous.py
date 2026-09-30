@@ -48,12 +48,15 @@ def tick(config, state, request=api):
         transient = any(word in error.lower() for word in
                         ('timeout', 'timed out', '429', '503', 'rate limit', 'quota', 'limite de uso',
                          'jsondecodeerror', 'sem objeto json', 'api: limite de iteracoes',
-                         'resposta vazia'))
+                         'resposta vazia', 'ratelimiterror'))
+        # Every provider out of quota: wait out the quota window instead of minutes.
+        quota = any(word in error.lower() for word in ('ratelimiterror', 'quota', 'rate limit', '429'))
         retries = state.setdefault('retries', {})
         retry = retries.setdefault(job_id, {'count': 0, 'after': 0})
         if transient and current['status'] == 'failed' and retry['count'] < 3:
             if not retry['after']:
-                retry['after'] = time.time() + 60 * (2 ** retry['count'])
+                base = config.get('quota_retry_seconds', 1800) if quota else 60
+                retry['after'] = time.time() + base * (2 ** retry['count'])
             state.update(status='retry_wait', error=error)
             if time.time() >= retry['after']:
                 lines = request(f'/jobs/{job_id}/logs')

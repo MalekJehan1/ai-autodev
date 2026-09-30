@@ -159,3 +159,39 @@ passa para o proximo candidato em vez de derrubar o job.
 `read_file` pagina arquivos maiores que `max_output_chars` (parametro `offset`) e
 `write_file` recusa sobrescrever arquivo lido so parcialmente, ou encolher em mais de 30%
 um arquivo grande. Isso evita truncar arquivos como o TODO.md.
+
+## Notificacoes no celular/PC (ntfy)
+
+`NTFY_TOPIC` no `.env` ativa avisos push: parado (`blocked`, prioridade alta), aguardando
+quota, retomado, sem trabalho (`complete`) e cada ciclo publicado. Para receber, instale o app
+**ntfy** (Android/iOS) ou abra `https://ntfy.sh/app` no PC e assine o topico. O nome do topico
+funciona como senha: quem souber le as mensagens. `NTFY_URL`/`NTFY_TOKEN` para servidor proprio.
+
+## Container (local ou VM na nuvem)
+
+A imagem traz Codex, opencode, Claude Code, Go e Flutter. O compose sobe Postgres e Redis
+para a suite do LMI e reinicia tudo sozinho (`restart: unless-stopped`).
+
+```
+docker compose up -d --build
+```
+
+Uma unica instancia pode rodar o loop continuo por repositorio. Pare a instancia do Windows
+antes de subir o container, porque as duas fariam push na main. Para subir so a API, use
+`AUTODEV_CONTINUOUS: "0"`. `AUTODEV_TEST_COMMAND` define a suite no Linux, ja que o LMI so
+tem `test.cmd`.
+
+Credenciais (uma vez; ficam em volumes):
+
+| Provedor | Como |
+|---|---|
+| Claude | `CLAUDE_CODE_OAUTH_TOKEN` no `.env` |
+| GitHub (push) | `GITHUB_TOKEN` no `.env` (fine-grained, Contents: read/write no repo) |
+| Codex | `docker compose exec -it autodev codex login --device-auth` |
+| opencode | `docker compose exec -it autodev opencode auth login` |
+| OpenRouter/Gemini | chaves no `.env` |
+
+Na VM (ex.: Hetzner CPX31, 4 vCPU/8 GB), instale Docker, clone este repo, copie `.env` e rode
+o mesmo comando. Nao exponha a porta 8000: ela so escuta em 127.0.0.1. Acesse por
+`ssh -L 8000:localhost:8000 vm` ou Tailscale. Logs: `docker compose logs -f autodev`;
+controlador em `data/continuous.log` (volume `autodev-data`).

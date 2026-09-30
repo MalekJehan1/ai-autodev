@@ -1,11 +1,67 @@
+# AutoDev + the services the LMI test suite needs. Same file locally and on a VM:
+#   docker compose up -d --build
+# Only ONE AutoDev may run the continuous loop for a repo (both would push to main).
 services:
   autodev:
     build: .
-    ports:
-      - "8000:8000"
     env_file: .env
+    environment:
+      TEST_DATABASE_URL: postgres://lmi:lmi@postgres:5432/lmi_test?sslmode=disable
+      TEST_REDIS_URL: redis://redis:6379/15
+      # The LMI repo only ships test.cmd (Windows); same steps for Linux.
+      AUTODEV_TEST_COMMAND: >-
+        cd apps/server && go test -count=1 -p 1 ./... &&
+        cd ../client && flutter pub get && dart run build_runner build &&
+        flutter analyze && flutter test
+      # AUTODEV_CONTINUOUS: "0"   # API only, no continuous loop
+    ports:
+      # Local only: the API has no auth. On a VM reach it via SSH tunnel or Tailscale.
+      - "127.0.0.1:8000:8000"
     volumes:
-      - ./workspace:/srv/ai-autodev/workspace
-      - ./data:/srv/ai-autodev/data
+      - autodev-data:/srv/ai-autodev/data
+      - autodev-workspace:/srv/ai-autodev/workspace
       - ./config.yaml:/srv/ai-autodev/config.yaml:ro
+      - codex-auth:/home/autodev/.codex
+      - opencode-auth:/home/autodev/.local/share/opencode
+      - pub-cache:/home/autodev/.pub-cache
+      - go-cache:/home/autodev/go
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lmi
+      POSTGRES_PASSWORD: lmi
+      POSTGRES_DB: lmi
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/initdb.sql:/docker-entrypoint-initdb.d/10-lmi-test.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lmi"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  autodev-data:
+  autodev-workspace:
+  codex-auth:
+  opencode-auth:
+  pub-cache:
+  go-cache:
+  postgres-data:

@@ -12,6 +12,9 @@ litellm.drop_params = True
 litellm.suppress_debug_info = True
 
 CONFIG = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", "config.yaml"), encoding="utf-8"))
+# Per-host test suite (e.g. the Linux container, where the repo only ships test.cmd).
+if os.getenv("AUTODEV_TEST_COMMAND"):
+    CONFIG.setdefault("pipeline", {})["test_command"] = os.environ["AUTODEV_TEST_COMMAND"]
 
 
 def model_for(stage: str) -> str:

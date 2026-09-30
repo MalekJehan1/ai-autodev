@@ -1,0 +1,9 @@
+# Secrets come from env_file at runtime, never baked into the image.
+.env
+data/
+workspace/
+.git/
+**/__pycache__/
+*.pyc
+.venv/
+venv/

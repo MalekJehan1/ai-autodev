@@ -5,7 +5,7 @@ import os
 from .cli_backend import RateLimitError, claude_exec, codex_exec, extract_json, opencode_run
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
-from .routing import routes, difficulty, available, exhausted
+from .routing import routes, difficulty, available, exhausted, live
 
 log = logging.getLogger("agents")
 
@@ -21,7 +21,7 @@ def _cli_call(stage: str, workdir: str, prompt: str, log_fn=None,
     Candidates with `min_attempt` (expensive models) only run on later fix attempts."""
     logf = log_fn or log.info
     parse = parse or (lambda out: out)
-    candidates = routes(CONFIG, stage, level)
+    candidates = routes(live(CONFIG), stage, level)
     if candidates:
         last = None
         for candidate in candidates:

@@ -21,7 +21,7 @@ assert not routing.available('opencode')
 with patch.object(agents,'opencode_run') as go, patch.object(agents,'codex_exec',return_value='OK') as codex:
     assert agents._cli_call('coder','.', 'test', level='hard')=='OK'
     go.assert_not_called()
-    assert codex.call_args.kwargs['effort']=='high'
+    assert codex.call_args.kwargs['effort']=='medium'
 routing.COOLDOWNS.clear()
 
 # Planner: Sonnet primeiro (uma chamada por ciclo, define todo o resto).
@@ -52,6 +52,9 @@ def models_tried(attempt):
 assert 'opus' not in models_tried(1)
 assert models_tried(2)[:2]==['gpt-6.1-sol','opus']
 assert [c['model'] for c in routing.routes(CONFIG,'coder','hard')][:2]==['gpt-6.1-sol','opus']
+# Quota do Codex: sem geracao anterior (gpt-6-sol) e sem esforco high/xhigh no Codex.
+profiles=routing.live(CONFIG)['routing']['profiles'].values()
+assert not any(c['backend']=='codex' and (c['model']=='gpt-6-sol' or c.get('effort') in ('high','xhigh','max')) for p in profiles for c in p)
 assert routing.routes(CONFIG,'planner')[0]['model']=='sonnet'
 routing.COOLDOWNS.clear()
 print('PASS: classification, economical models, claude fallback, opus escalation, invalid JSON fallback')

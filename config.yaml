@@ -73,6 +73,9 @@ routing:
   # backend claude usa o Claude Code CLI com a assinatura (CLAUDE_CODE_OAUTH_TOKEN), nunca API paga.
   # min_attempt: candidato so entra a partir dessa tentativa de correcao (fixer).
   # Opus: principal em tarefas hard (apos Codex), no fixer a partir da 2a tentativa e na confirmacao de plano vazio.
+  # Codex (models_cache): gpt-6-astra (fronteira, o mais caro) > gpt-6.1-sol (padrao, "perto do Astra
+  # a custo menor") > gpt-6-luna (barato). gpt-6-sol e a geracao anterior: nao usar.
+  # O que mais pesa na quota e o esforco: high so via Opus/escalonamento.
   profiles:
     easy:
     - backend: opencode
@@ -86,20 +89,20 @@ routing:
       model: haiku
     medium:
     - backend: codex
-      model: gpt-6-sol
-      effort: medium
+      model: gpt-6.1-sol
+      effort: low
     - backend: claude
       model: sonnet
       effort: medium
     - backend: opencode
       model: opencode-go/qwen3.7-plus
     - backend: codex
-      model: gpt-6.1-sol
+      model: gpt-6-luna
       effort: medium
     hard:
     - backend: codex
       model: gpt-6.1-sol
-      effort: high
+      effort: medium
     - backend: claude
       model: opus
       effort: high
@@ -116,13 +119,13 @@ routing:
       model: sonnet
       effort: medium
     - backend: codex
-      model: gpt-6.1-sol
+      model: gpt-6-luna
       effort: medium
     - backend: claude
       model: haiku
     - backend: opencode
       model: opencode-go/qwen3.8-flash
-    # Usado so quando o planner leve responde 0 tarefas (isso encerra o loop continuo).
+    # Usado so quando o planner responde 0 tarefas (isso encerra o loop continuo).
     planner_confirm:
     - backend: claude
       model: sonnet
@@ -133,6 +136,7 @@ routing:
     - backend: claude
       model: opus
       effort: high
+    # Roda todo ciclo (as vezes duas vezes) com o diff inteiro.
     reviewer:
     - backend: codex
       model: gpt-6.1-sol
@@ -145,7 +149,7 @@ routing:
     fixer:
     - backend: codex
       model: gpt-6.1-sol
-      effort: high
+      effort: medium
     - backend: claude
       model: opus
       effort: high

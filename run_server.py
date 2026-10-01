@@ -11,4 +11,5 @@ sys.stderr = stream
 
 import uvicorn
 
-uvicorn.run("app.main:app", host="0.0.0.0", port=8000, access_log=False)
+# The API has no auth and runs agents with shell access: local only by default.
+uvicorn.run("app.main:app", host=os.getenv("AUTODEV_HOST", "127.0.0.1"), port=8000, access_log=False)

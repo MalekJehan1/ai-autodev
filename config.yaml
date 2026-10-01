@@ -65,6 +65,14 @@ continuous:
     testadas pelo usuario com amigos e funcionam. Leia TODO.md, README.md e
     docs/mvp-decisions.md. Se o TODO ainda nao tiver a secao "Etapa 3: identidade visual e
     web em producao", crie-a com os itens abaixo e trabalhe por ela, em ordem.
+    (0) PRIORIDADE, antes do deploy publico numa VPS: cadastro somente por convite.
+    Com REGISTRATION_INVITE_ONLY=true (padrao true em producao, false em dev), POST
+    /auth/register exige invite_code de um convite valido de servidor; o cadastro e o
+    ingresso no servidor acontecem na mesma transacao e consomem um uso do convite, com as
+    mesmas regras de expiracao/limite do resgate e o rate limit existente. Bootstrap: se
+    nao existir nenhum usuario, o primeiro cadastro dispensa convite. Erros sem revelar se
+    o convite existe. Cliente: campo de convite no cadastro (e aceitar link/codigo colado).
+    Testes de API e de widget; documentar no README e no deploy.
     (1) Producao: servir o build web do cliente em app.{DOMAIN} pelo Caddy do
     docker-compose.prod.yml (build de flutter build web com API_BASE_URL=https://api.{DOMAIN}
     ou proxy no mesmo host), incluindo o DNS app.{DOMAIN} na documentacao de deploy e

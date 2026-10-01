@@ -59,24 +59,31 @@ continuous:
   failed_workspace_retention_days: 14   # jobs com falha: mantidos para diagnostico
   anchor_job_id: 655e8fbc2702
   repo: https://github.com/MalekJehan1/LMI.git
-  # Etapa 1 do MVP concluida e testada manualmente pelo usuario em 2026-09-30.
+  # Etapas 1 e 2 testadas pelo usuario com amigos (2026-10-01). Etapa 3: visual e web em producao.
   instruction: >-
-    ETAPA 2 do MVP (docs/mvp-decisions.md, "Etapa 2: midia e cobertura de plataformas").
-    A Etapa 1 foi concluida e testada manualmente pelo usuario. Leia TODO.md, README.md e
-    docs/mvp-decisions.md. Siga a ordem do documento: PRIMEIRO camera e compartilhamento
-    de tela (TODO 5.1 etapa 2: track_published/unpublished de SCREEN_SHARE e
-    VOICE_SCREEN_SHARE_UPDATE; 9.2 controles de camera e tela; 9.3 grid de participantes e
-    sincronizacao de tela; 9.4 permissoes da etapa 2 por plataforma); DEPOIS anexos (6.1
-    upload MinIO/S3 com presigned URL e verificacao do objeto armazenado conforme
-    "Validacao de arquivos enviados"; 8.2 anexos no chat). O servico MinIO do compose
-    precisa ser revisto: a imagem minio/minio foi recusada pelo registro. Escolha ate tres
-    proximas tarefas implementaveis mais criticas dessa ordem. Siga as Regras para o
-    executor e as decisoes existentes. Nao amplie escopo. Implemente, escreva e rode
-    testes e atualize TODO honestamente. Nao declare suporte a uma plataforma sem
-    validacao real: registre limitacoes. Nao invente evidencias de testes manuais,
-    pessoas ou equipamentos reais. Se nao restar trabalho implementavel da Etapa 2, o
-    planner deve retornar tasks: [] e explicar bloqueios na analysis. Nao faca commit ou
-    push: o orquestrador faz apos validacoes.
+    ETAPA 3 do LMI: identidade visual e cliente web em producao. As Etapas 1 e 2 foram
+    testadas pelo usuario com amigos e funcionam. Leia TODO.md, README.md e
+    docs/mvp-decisions.md. Se o TODO ainda nao tiver a secao "Etapa 3: identidade visual e
+    web em producao", crie-a com os itens abaixo e trabalhe por ela, em ordem.
+    (1) Producao: servir o build web do cliente em app.{DOMAIN} pelo Caddy do
+    docker-compose.prod.yml (build de flutter build web com API_BASE_URL=https://api.{DOMAIN}
+    ou proxy no mesmo host), incluindo o DNS app.{DOMAIN} na documentacao de deploy e
+    MINIO_API_CORS_ALLOW_ORIGIN coerente; validar com docker compose config e build local.
+    (2) Tema gamer/neon com AZUL como cor principal, centralizado em
+    apps/client/lib/core/theme: fundo quase preto, superficies em azul-acinzentado escuro,
+    primaria azul eletrico, acento ciano, brilho (glow) sutil em botoes primarios, foco e no
+    indicador de quem esta falando; tipografia legivel; contraste minimo WCAG AA para texto;
+    animacoes de brilho desligadas quando o sistema pede movimento reduzido. Sem cores
+    soltas nas telas: tudo via tema.
+    (3) Aplicar o tema e polir, uma tela por tarefa: login/cadastro, shell (barra de
+    servidores, canais, membros), chat (bolhas, anexos, digitando), sala de voz (grade,
+    controles de camera/tela/mute, quem fala com brilho). Responsivo em desktop e celular.
+    Cada tela polida deve ter golden test (matchesGoldenFile) em largura desktop e celular,
+    com os PNGs versionados em apps/client/test/goldens e as fontes reais carregadas no
+    teste (sem a fonte Ahem de blocos), para o texto ficar legivel; os goldens sao a evidencia visual
+    da revisao. Nao mude comportamento nem contratos da API; testes existentes continuam
+    passando. Nao amplie escopo. Atualize o TODO honestamente. Nao invente evidencias de
+    testes manuais. Nao faca commit ou push: o orquestrador faz apos validacoes.
 
 routing:
   quota_cooldown_seconds: 1800

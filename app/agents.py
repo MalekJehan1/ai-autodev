@@ -104,6 +104,15 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None, stage: s
         "independentes o suficiente para um agente executar uma a uma.\n"
         f"Responda SOMENTE um objeto JSON valido, sem markdown, no formato:\n{fmt}"
     )
+    if stage == "planner_confirm":
+        # Second opinion on "nothing left": it must catch a missed TODO item, not invent work.
+        system += (
+            "\nSEGUNDA OPINIAO: outro planner concluiu que nao resta trabalho implementavel. "
+            "Retorne tarefas SOMENTE se corresponderem a itens [ ] ja existentes no TODO que possam ser "
+            "implementados e validados aqui; cite o numero do item no title. Nao crie funcionalidades, "
+            "ferramentas, modos, alertas ou documentacao que o TODO nao peca, nem amplie itens genericos "
+            "(ex.: hardening) com novas ideias. Na duvida, retorne tasks: []."
+        )
     user = f"INSTRUCAO:\n{instruction}\n\nARVORE DO PROJETO:\n{tree[:15000]}"
     if BACKEND == "cli":
         out = _cli_call(stage, workdir or ".",

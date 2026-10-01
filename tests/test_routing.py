@@ -58,3 +58,11 @@ assert not any(c['backend']=='codex' and (c['model']=='gpt-6-sol' or c.get('effo
 assert routing.routes(CONFIG,'planner')[0]['model']=='sonnet'
 routing.COOLDOWNS.clear()
 print('PASS: classification, economical models, claude fallback, opus escalation, invalid JSON fallback')
+
+# A segunda opiniao sobre "nada a fazer" so pode apontar itens existentes do TODO.
+prompts=[]
+with patch.object(agents,'_cli_call',side_effect=lambda stage,wd,prompt,**k: prompts.append((stage,prompt)) or {'tasks':[]}):
+    agents.plan('instr','tree',stage='planner'); agents.plan('instr','tree',stage='planner_confirm')
+assert 'SEGUNDA OPINIAO' not in prompts[0][1]
+assert prompts[1][0]=='planner_confirm' and 'SEGUNDA OPINIAO' in prompts[1][1] and 'tasks: []' in prompts[1][1]
+print('PASS: planner_confirm only revives existing TODO items')

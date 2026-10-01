@@ -20,6 +20,14 @@ def sh(cmd: str, cwd: str) -> str:
     return (r.stdout or "") + (r.stderr or "")
 
 
+def pending_changes(cwd: str) -> list[str]:
+    """Uncommitted paths that matter; Flutter regenerates plugin registrants on every pub get."""
+    if not os.path.isdir(os.path.join(cwd, ".git")):
+        return []
+    paths = [line[3:].strip() for line in sh("git status --porcelain", cwd).splitlines() if line.strip()]
+    return [p for p in paths if "generated_plugin" not in p]
+
+
 def git(args: list[str], cwd: str) -> str:
     r = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
                        text=True, encoding="utf-8", errors="replace")
@@ -106,6 +114,16 @@ def run_pipeline(job: Job):
         log(f"  [{t['id']}] {t['title']}")
 
     test_command = CONFIG["pipeline"]["test_command"] or plan.get("test_command") or ""
+
+    if not tasks and not pending_changes(job.dir):
+        # Nothing planned and nothing to validate: going on to review let the reviewer
+        # demand "the missing implementation" and an agent code outside any plan.
+        log("sem tarefas e sem alteracoes pendentes: nada a validar ou publicar")
+        job.status = "done"
+        job.result = {"tasks": 0, "summaries": [], "test_command": test_command,
+                      "no_tasks_planned": True}
+        log(f"=== JOB {job.id} CONCLUIDO ===")
+        return
 
     branch = f"{gcfg['branch_prefix']}{job.id}"
     if os.path.isdir(os.path.join(job.dir, ".git")):

@@ -77,8 +77,19 @@ continuous:
     soltas nas telas: tudo via tema.
     (3) Aplicar o tema e polir, uma tela por tarefa: login/cadastro, shell (barra de
     servidores, canais, membros), chat (bolhas, anexos, digitando), sala de voz (grade,
-    controles de camera/tela/mute, quem fala com brilho). Responsivo em desktop e celular.
-    Cada tela polida deve ter golden test (matchesGoldenFile) em largura desktop e celular,
+    controles de camera/tela/mute, quem fala com brilho).
+    RESPONSIVIDADE (requisito, nao detalhe), com breakpoints unicos definidos no tema:
+    compacto (<600 px, celular): uma coluna, servidores e canais em gaveta/navegacao
+    empilhada, membros em painel sob demanda, controles de voz numa barra inferior;
+    medio (600-1024 px, tablet/janela estreita): barra de servidores + canais recolhivel,
+    conteudo ao lado, membros ocultos por padrao; expandido (>1024 px): tres colunas
+    (servidores, canais, conteudo) com membros visiveis. Sem overflow nem texto cortado de
+    360 px a 1920 px, com fonte do sistema ate 130%; alvos de toque de no minimo 48 px;
+    grade de voz que se reorganiza pelo numero de participantes e pela largura; teclado do
+    celular nao cobre o campo de mensagem. Use LayoutBuilder/MediaQuery, sem medidas fixas
+    que quebrem em telas pequenas.
+    Cada tela polida deve ter golden test (matchesGoldenFile) em 360x800, 768x1024 e
+    1440x900, e um teste que falhe se houver overflow nessas larguras,
     com os PNGs versionados em apps/client/test/goldens e as fontes reais carregadas no
     teste (sem a fonte Ahem de blocos), para o texto ficar legivel; os goldens sao a evidencia visual
     da revisao. Nao mude comportamento nem contratos da API; testes existentes continuam

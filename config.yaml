@@ -83,13 +83,18 @@ continuous:
     empilhada, membros em painel sob demanda, controles de voz numa barra inferior;
     medio (600-1024 px, tablet/janela estreita): barra de servidores + canais recolhivel,
     conteudo ao lado, membros ocultos por padrao; expandido (>1024 px): tres colunas
-    (servidores, canais, conteudo) com membros visiveis. Sem overflow nem texto cortado de
+    (servidores, canais, conteudo) com membros visiveis. PROBLEMA RELATADO PELO USUARIO: no
+    PC (telas largas) o app deixa areas vazias e conteudo faltando. Em telas largas o layout
+    deve ocupar a janela inteira: colunas laterais com largura fixa/adequada e a area central
+    expandindo (Expanded/Flexible), sem limitar o shell inteiro a uma largura maxima de
+    celular; so o texto longo (bolhas e campo do chat) pode ter largura maxima de leitura,
+    alinhado sem deixar a tela vazia; grade de voz usa o espaco disponivel. Sem overflow nem texto cortado de
     360 px a 1920 px, com fonte do sistema ate 130%; alvos de toque de no minimo 48 px;
     grade de voz que se reorganiza pelo numero de participantes e pela largura; teclado do
     celular nao cobre o campo de mensagem. Use LayoutBuilder/MediaQuery, sem medidas fixas
     que quebrem em telas pequenas.
-    Cada tela polida deve ter golden test (matchesGoldenFile) em 360x800, 768x1024 e
-    1440x900, e um teste que falhe se houver overflow nessas larguras,
+    Cada tela polida deve ter golden test (matchesGoldenFile) em 360x800, 768x1024,
+    1440x900 e 1920x1080, e um teste que falhe se houver overflow nessas larguras,
     com os PNGs versionados em apps/client/test/goldens e as fontes reais carregadas no
     teste (sem a fonte Ahem de blocos), para o texto ficar legivel; os goldens sao a evidencia visual
     da revisao. Nao mude comportamento nem contratos da API; testes existentes continuam

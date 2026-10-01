@@ -10,6 +10,7 @@ sb=types.ModuleType('checks.tools.sandbox'); sb.Sandbox=lambda *a,**k: object();
 executed=[]
 sb.execute_tool=lambda sandbox,name,args: executed.append(name) or 'DONE:finished'
 sys.modules['checks.tools.sandbox']=sb
+rules=types.ModuleType('checks.rules'); rules.SHARED_INFRA_RULE='REGRA'; sys.modules['checks.rules']=rules
 history=[]
 def chat(model,messages,**kwargs):
     if not history:

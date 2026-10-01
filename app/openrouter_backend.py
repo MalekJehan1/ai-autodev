@@ -2,6 +2,7 @@
 import json
 
 from .llm import CONFIG, chat, msg_to_dict
+from .rules import SHARED_INFRA_RULE
 from .tools.sandbox import Sandbox, TOOLS_SCHEMA, execute_tool
 
 
@@ -29,7 +30,8 @@ def tool_agent_run(model, stage, workdir, prompt, log_fn):
     sandbox = Sandbox(workdir, log_fn=log_fn)
     messages.insert(0, {"role": "system", "content":
         "Use as ferramentas para implementar e verificar a tarefa. Nao faca commit, push ou PR. "
-        "Chame done somente apos concluir. Se faltar contexto, leia os arquivos do projeto."})
+        "Chame done somente apos concluir. Se faltar contexto, leia os arquivos do projeto. "
+        + SHARED_INFRA_RULE})
     for _ in range(CONFIG["limits"]["max_agent_iterations"]):
         msg = chat(model, messages, tools=TOOLS_SCHEMA, temperature=0.1)
         messages.append(msg_to_dict(msg))

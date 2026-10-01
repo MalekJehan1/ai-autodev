@@ -66,3 +66,13 @@ with patch.object(agents,'_cli_call',side_effect=lambda stage,wd,prompt,**k: pro
 assert 'SEGUNDA OPINIAO' not in prompts[0][1]
 assert prompts[1][0]=='planner_confirm' and 'SEGUNDA OPINIAO' in prompts[1][1] and 'tasks: []' in prompts[1][1]
 print('PASS: planner_confirm only revives existing TODO items')
+
+# Toda chamada de codigo/correcao leva a regra de infraestrutura compartilhada.
+from app.rules import SHARED_INFRA_RULE
+from app.tools.sandbox import Sandbox
+sent=[]
+with patch.object(agents,'_cli_call',side_effect=lambda stage,wd,prompt,**k: sent.append(prompt) or 'ok'):
+    agents.code_task({'id':1,'title':'t','detail':'d'}, Sandbox('.'), 'ctx')
+    agents.fix_failures('falhou', Sandbox('.'), 1)
+assert all(SHARED_INFRA_RULE in p and 'down -v' in p for p in sent) and len(sent)==2
+print('PASS: coder and fixer prompts forbid wiping shared Docker volumes and databases')

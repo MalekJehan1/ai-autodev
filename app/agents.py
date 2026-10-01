@@ -6,6 +6,7 @@ from .cli_backend import RateLimitError, claude_exec, codex_exec, extract_json, 
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
 from .routing import routes, difficulty, available, exhausted, live
+from .rules import SHARED_INFRA_RULE
 
 log = logging.getLogger("agents")
 
@@ -135,7 +136,8 @@ def code_task(task: dict, sandbox: Sandbox, context: str) -> str:
         prompt = (
             "Voce e um engenheiro de software senior trabalhando de forma 100% autonoma neste repositorio.\n"
             "Regras: siga o estilo e as convencoes do codigo existente (leia README/TODO e arquivos vizinhos); "
-            "nao saia do escopo da tarefa; nao faca git commit; rode os testes relevantes do modulo antes de terminar.\n\n"
+            "nao saia do escopo da tarefa; nao faca git commit; rode os testes relevantes do modulo antes de terminar.\n"
+            f"{SHARED_INFRA_RULE}\n\n"
             f"CONTEXTO GERAL:\n{context}\n\n"
             f"TAREFA #{task['id']}: {task['title']}\n"
             f"DETALHES: {task['detail']}\n"
@@ -150,7 +152,8 @@ def code_task(task: dict, sandbox: Sandbox, context: str) -> str:
         "Use as tools para explorar o projeto, editar arquivos e rodar comandos. "
         "Regras: siga o estilo do codigo existente; rode os testes relevantes antes de terminar; "
         "nao commite (o orquestrador faz isso); se algo estiver ambiguo, tome a decisao mais razoavel "
-        "e registre-a no resumo. Chame `done` quando a tarefa estiver completa e verificada."
+        "e registre-a no resumo. Chame `done` quando a tarefa estiver completa e verificada. "
+        + SHARED_INFRA_RULE
     )
     user = (
         f"CONTEXTO GERAL:\n{context}\n\n"
@@ -193,7 +196,8 @@ def fix_failures(test_output: str, sandbox: Sandbox, attempt: int) -> str:
         prompt = (
             "Os testes deste repositorio falharam. Diagnostique e CORRIJA o codigo "
             "(nao os testes, a menos que um teste esteja objetivamente errado). "
-            "Rode os testes novamente ate passarem. Nao faca git commit.\n\n"
+            "Rode os testes novamente ate passarem. Nao faca git commit.\n"
+            f"{SHARED_INFRA_RULE}\n\n"
             f"SAIDA DA FALHA (tentativa {attempt}):\n{test_output[-12000:]}"
         )
         return _cli_call("fixer", sandbox.workdir, prompt, log_fn=sandbox.log, attempt=attempt)[:4000]
@@ -201,7 +205,8 @@ def fix_failures(test_output: str, sandbox: Sandbox, attempt: int) -> str:
     system = (
         "Voce e um engenheiro autonomo. Os testes do projeto falharam. Use as tools para "
         "diagnosticar e CORRIGIR o codigo (nao os testes, a menos que o teste esteja objetivamente errado). "
-        "Rode os testes novamente ate passarem, depois chame `done`."
+        "Rode os testes novamente ate passarem, depois chame `done`. "
+        + SHARED_INFRA_RULE
     )
     messages = [
         {"role": "system", "content": system},

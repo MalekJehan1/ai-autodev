@@ -44,6 +44,7 @@ class Sandbox:
             r = subprocess.run(
                 argv, shell=use_shell, cwd=self.workdir,
                 capture_output=True, text=True, timeout=timeout,
+                encoding="utf-8", errors="replace",
             )
             out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
             out = out[:max_chars]

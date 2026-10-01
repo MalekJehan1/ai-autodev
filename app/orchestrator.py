@@ -13,8 +13,11 @@ TEST_COMMAND_MARK = "comando de teste: "
 
 
 def sh(cmd: str, cwd: str) -> str:
-    r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
-    return r.stdout + r.stderr
+    # Explicit UTF-8: the Windows default (cp1252) cannot decode every byte of a diff,
+    # which left stdout as None and crashed the review phase.
+    r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    return (r.stdout or "") + (r.stderr or "")
 
 
 def git(args: list[str], cwd: str) -> str:
@@ -193,7 +196,8 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
                     git(["push", "-u", "origin", branch], job.dir)
                     pr = subprocess.run(
                         ["gh", "pr", "create", "--fill", "--base", gcfg.get("base_branch") or "main",
-                         "--head", branch], cwd=job.dir, capture_output=True, text=True, check=True)
+                         "--head", branch], cwd=job.dir, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", check=True)
                     log(f"PR: {pr.stdout[-500:]}")
             else:
                 log("sem alteracoes para commitar")

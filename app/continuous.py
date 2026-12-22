@@ -13,6 +13,12 @@ import yaml
 
 BASE = Path(__file__).resolve().parent.parent
 STATE = BASE / 'data' / 'continuous.json'
+
+
+def config_path():
+    """config.yaml local (fora do Git) ou, sem ele, o config.example.yaml."""
+    real = BASE / 'config.yaml'
+    return real if real.exists() else BASE / 'config.example.yaml'
 log = logging.getLogger('continuous')
 
 
@@ -165,7 +171,7 @@ def cleanup_workspaces(config, jobs, current, now=None):
 
 
 def start_controller():
-    cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8'))
+    cfg = yaml.safe_load(config_path().read_text(encoding='utf-8'))
     if not cfg.get('continuous', {}).get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
         return
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -195,7 +201,7 @@ def run():
     log.info('Controlador nativo iniciado')
     last_cleanup = 0
     while True:
-        cfg = yaml.safe_load((BASE / 'config.yaml').read_text(encoding='utf-8')).get('continuous', {})
+        cfg = yaml.safe_load(config_path().read_text(encoding='utf-8')).get('continuous', {})
         if not cfg.get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
             state['status'] = 'disabled'; save(state); return
         try:

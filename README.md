@@ -62,8 +62,8 @@ flowchart LR
 ```bash
 git clone https://github.com/MalekJehan1/ai-autodev.git
 cd ai-autodev
-cp .env.example .env      # preencha as chaves dos provedores que for usar
-# ajuste config.yaml: modelos, limites, git e repositório alvo
+cp .env.example .env              # preencha as chaves dos provedores que for usar
+cp config.example.yaml config.yaml # ajuste modelos, limites, git e repositório alvo
 docker compose up -d --build
 ```
 
@@ -73,6 +73,7 @@ A imagem já traz Codex, opencode, Claude Code, Go e Flutter. O compose também 
 
 ```bash
 pip install -r requirements.txt
+cp config.example.yaml config.yaml
 uvicorn app.main:app --port 8000
 ```
 
@@ -112,6 +113,8 @@ curl -X POST http://localhost:8000/jobs -H "Content-Type: application/json" -d '
 O resultado de cada job fica em `workspace/<job_id>/`.
 
 ## 🔧 Configuração (`config.yaml`)
+
+O `config.yaml` é local e não vai para o Git. Copie de `config.example.yaml`; sem ele, o app usa o exemplo.
 
 | Campo | Descrição |
 |---|---|

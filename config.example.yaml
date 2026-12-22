@@ -35,11 +35,11 @@ git:
   create_pr: false
   direct_push: true          # commit e push na branch base, sem PR
   base_branch: ""           # vazio = branch padrao do repositorio clonado
-  user_name: "Malek Jehani"
-  user_email: "malek.r.j@hotmail.com"
+  user_name: "Seu Nome"
+  user_email: "voce@example.com"
 
 pipeline:
-  test_command: '.\test.cmd'  # suite fixa do LMI no Windows (container: AUTODEV_TEST_COMMAND)
+  test_command: ''                 # vazio = o planner descobre o comando de teste
   allow_network: true
 
 # Fonte adicional quando Codex e opencode atingirem limites de uso.
@@ -53,61 +53,15 @@ google_ai_studio:
   model: gemini/gemini-2.5-flash-lite
 
 continuous:
-  enabled: true
+  enabled: false
   quota_retry_seconds: 1800             # espera base quando todos os provedores estao sem quota
   workspace_retention_days: 2           # workspaces de jobs concluidos (ja publicados)
   failed_workspace_retention_days: 14   # jobs com falha: mantidos para diagnostico
-  anchor_job_id: 655e8fbc2702
-  repo: https://github.com/MalekJehan1/LMI.git
-  # Etapas 1 e 2 testadas pelo usuario com amigos (2026-10-01). Etapa 3: visual e web em producao.
+  anchor_job_id: ""
+  repo: https://github.com/voce/projeto.git
   instruction: >-
-    ETAPA 3 do LMI: identidade visual e cliente web em producao. As Etapas 1 e 2 foram
-    testadas pelo usuario com amigos e funcionam. Leia TODO.md, README.md e
-    docs/mvp-decisions.md. Se o TODO ainda nao tiver a secao "Etapa 3: identidade visual e
-    web em producao", crie-a com os itens abaixo e trabalhe por ela, em ordem.
-    (0) PRIORIDADE, antes do deploy publico numa VPS: cadastro somente por convite.
-    Com REGISTRATION_INVITE_ONLY=true (padrao true em producao, false em dev), POST
-    /auth/register exige invite_code de um convite valido de servidor; o cadastro e o
-    ingresso no servidor acontecem na mesma transacao e consomem um uso do convite, com as
-    mesmas regras de expiracao/limite do resgate e o rate limit existente. Bootstrap: se
-    nao existir nenhum usuario, o primeiro cadastro dispensa convite. Erros sem revelar se
-    o convite existe. Cliente: campo de convite no cadastro (e aceitar link/codigo colado).
-    Testes de API e de widget; documentar no README e no deploy.
-    (1) Producao: servir o build web do cliente em app.{DOMAIN} pelo Caddy do
-    docker-compose.prod.yml (build de flutter build web com API_BASE_URL=https://api.{DOMAIN}
-    ou proxy no mesmo host), incluindo o DNS app.{DOMAIN} na documentacao de deploy e
-    MINIO_API_CORS_ALLOW_ORIGIN coerente; validar com docker compose config e build local.
-    (2) Tema gamer/neon com AZUL como cor principal, centralizado em
-    apps/client/lib/core/theme: fundo quase preto, superficies em azul-acinzentado escuro,
-    primaria azul eletrico, acento ciano, brilho (glow) sutil em botoes primarios, foco e no
-    indicador de quem esta falando; tipografia legivel; contraste minimo WCAG AA para texto;
-    animacoes de brilho desligadas quando o sistema pede movimento reduzido. Sem cores
-    soltas nas telas: tudo via tema.
-    (3) Aplicar o tema e polir, uma tela por tarefa: login/cadastro, shell (barra de
-    servidores, canais, membros), chat (bolhas, anexos, digitando), sala de voz (grade,
-    controles de camera/tela/mute, quem fala com brilho).
-    RESPONSIVIDADE (requisito, nao detalhe), com breakpoints unicos definidos no tema:
-    compacto (<600 px, celular): uma coluna, servidores e canais em gaveta/navegacao
-    empilhada, membros em painel sob demanda, controles de voz numa barra inferior;
-    medio (600-1024 px, tablet/janela estreita): barra de servidores + canais recolhivel,
-    conteudo ao lado, membros ocultos por padrao; expandido (>1024 px): tres colunas
-    (servidores, canais, conteudo) com membros visiveis. PROBLEMA RELATADO PELO USUARIO: no
-    PC (telas largas) o app deixa areas vazias e conteudo faltando. Em telas largas o layout
-    deve ocupar a janela inteira: colunas laterais com largura fixa/adequada e a area central
-    expandindo (Expanded/Flexible), sem limitar o shell inteiro a uma largura maxima de
-    celular; so o texto longo (bolhas e campo do chat) pode ter largura maxima de leitura,
-    alinhado sem deixar a tela vazia; grade de voz usa o espaco disponivel. Sem overflow nem texto cortado de
-    360 px a 1920 px, com fonte do sistema ate 130%; alvos de toque de no minimo 48 px;
-    grade de voz que se reorganiza pelo numero de participantes e pela largura; teclado do
-    celular nao cobre o campo de mensagem. Use LayoutBuilder/MediaQuery, sem medidas fixas
-    que quebrem em telas pequenas.
-    Cada tela polida deve ter golden test (matchesGoldenFile) em 360x800, 768x1024,
-    1440x900 e 1920x1080, e um teste que falhe se houver overflow nessas larguras,
-    com os PNGs versionados em apps/client/test/goldens e as fontes reais carregadas no
-    teste (sem a fonte Ahem de blocos), para o texto ficar legivel; os goldens sao a evidencia visual
-    da revisao. Nao mude comportamento nem contratos da API; testes existentes continuam
-    passando. Nao amplie escopo. Atualize o TODO honestamente. Nao invente evidencias de
-    testes manuais. Nao faca commit ou push: o orquestrador faz apos validacoes.
+    Leia TODO.md e README.md e implemente o proximo item pendente do TODO,
+    com testes. Marque o item como feito ao terminar.
 
 routing:
   quota_cooldown_seconds: 1800

@@ -4,8 +4,10 @@ import time
 
 import yaml
 
+from .config_path import config_path
+
 COOLDOWNS = {}
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "config.yaml")
+CONFIG_PATH = str(config_path())
 _live = {"mtime": None, "routing": None}
 
 

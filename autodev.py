@@ -49,12 +49,25 @@ def follow():
         time.sleep(3)
 
 
+def wait_free(request=api, pause=10):
+    """Until no job runs. A busy PC answers late: that is not a reason to give up, nor to restart over a job."""
+    refused = 0
+    while refused < 6:  # a minute with nobody listening: the server is off
+        try:
+            if not any(j["status"] in ("running", "queued") for j in request("/jobs")):
+                return
+            refused = 0
+        except OSError as exc:  # timeouts and URLError included
+            off = isinstance(getattr(exc, "reason", exc), ConnectionRefusedError)
+            refused = refused + 1 if off else 0
+        time.sleep(pause)
+
+
 def restart():
     was_paused = PAUSE.exists()
     PAUSE.touch()  # nothing new starts while we wait
     print("Esperando o job atual terminar...", flush=True)
-    while any(j["status"] in ("running", "queued") for j in api("/jobs")):
-        time.sleep(10)
+    wait_free()
     time.sleep(12)  # lets the controller notice the pause before it is stopped
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", r"""
 Stop-ScheduledTask -TaskName AutoDev

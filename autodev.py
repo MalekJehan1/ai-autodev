@@ -1,4 +1,6 @@
-"""Controle do AutoDev: python autodev.py [status|pausar|continuar|log|proxima|reiniciar]
+"""Controle do AutoDev: python autodev.py [status|pausar|continuar|log|proxima|reiniciar|prints N]
+
+prints N: abre no navegador os prints da issue N.
 
 reiniciar: espera o job atual terminar e sobe o servidor com o codigo e a configuracao novos (Windows)."""
 import json
@@ -81,6 +83,15 @@ def main():
         from app.issues import GitHub
         issue = GitHub(settings()).pick()
         print(f"#{issue['number']} {issue['title']}" if issue else "Nenhuma issue pronta.")
+    elif command == "prints":
+        import webbrowser
+        from pathlib import Path
+        folder = STATE.parent / "visual"
+        page = folder / f"issue-{sys.argv[2].lstrip('#')}" / "index.html" if len(sys.argv) > 2 else None
+        if page and page.exists():
+            webbrowser.open(Path(page).as_uri())
+        else:
+            print("Prints guardados:", ", ".join(p.name for p in sorted(folder.glob("*"))) if folder.exists() else "nenhum")
     elif command == "reiniciar":
         restart()
     elif command == "status":

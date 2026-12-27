@@ -2,7 +2,7 @@ import json
 import logging
 import os
 
-from .cli_backend import RateLimitError, agy_exec, claude_exec, codex_exec, extract_json, opencode_run
+from .cli_backend import RateLimitError, agy_exec, claude_exec, codex_exec, extract_json, json_with, opencode_run
 from .llm import CONFIG, chat, chat_json, model_for, msg_to_dict
 from .tools.sandbox import TOOLS_SCHEMA, Sandbox, execute_tool
 from .routing import routes, difficulty, available, exhausted, live
@@ -114,6 +114,9 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None, stage: s
            '"medium" = o normal: funcionalidade com caminho claro, mesmo em varios arquivos e com testes novos; '
            '"hard" = so quando o caminho e incerto ou um erro sai caro: bug sem causa conhecida, fisica, concorrencia, '
            'tempo real, seguranca, mudanca de arquitetura. Hard usa o modelo mais caro: na duvida, medium.')
+    if "visual" in live(CONFIG).get("routing", {}).get("profiles", {}):
+        fmt += (' "visual" = o resultado depende de ficar bonito ou parecido com o real: modelo 3D, fachada, luz, '
+                'cor, textura, cenario.')
     system = (
         "Voce e um tech lead. Receba uma instrucao e a arvore de arquivos de um projeto "
         "e produza um plano de execucao autonomo. Quebre em tarefas pequenas, ordenadas e "
@@ -270,6 +273,45 @@ def resolve_conflicts(files: list[str], sandbox: Sandbox, context: str = "") -> 
                       "comandos git que alterem o repositorio.\nArquivos: " + ", ".join(files),
             "verify": "nenhum marcador de conflito restante; testes dos arquivos afetados"}
     return code_task(task, sandbox, context)
+
+
+def visual_plan(diff: str, instruction: str, guide: str, limit: int, workdir: str = None, log_fn=None) -> dict:
+    prompt = (
+        "Voce escolhe os angulos para fotografar, dentro do jogo, o que um diff mudou na tela.\n"
+        f"Escolha de 1 a {limit} vistas que deixem ver tudo o que mudou: pelo menos uma do chao e, em predio ou praca, "
+        "uma do alto; se mudou luz ou letreiro, uma de noite. Tire as coordenadas do codigo e dos dados do "
+        "repositorio, nunca de memoria. Se nada do que mudou aparece na cidade (so regra, texto de menu, teste, som), "
+        "responda views: [].\nNao altere nenhum arquivo.\n"
+        f"{guide}\n"
+        'Responda SOMENTE JSON: {"views": [{"nome": "fachada-dia", "vista": "lat,lon,altura", "alvo": "lat,lon,altura", '
+        '"hora": "14:00", "clima": "sol", "mostra": "o que deve aparecer"}], "reason": "por que, se views for vazio"}\n\n'
+        f"PEDIDO:\n{instruction[:8000]}\n\nDIFF:\n{diff[:30000]}")
+    return _cli_call("visual_plan", workdir or ".", prompt, log_fn=log_fn, parse=lambda out: json_with(out, "views"))
+
+
+def visual_review(shots, views, references, instruction, workdir: str = None, log_fn=None, avoid=()) -> dict:
+    shows = {v["nome"]: v.get("mostra", "") for v in views}
+    pictures = "\n".join(
+        f"- {s['nome']}: {s['png']} | {s.get('hora')} {s.get('clima') or ''} | camera em {s['vista']} olhando para {s['alvo']} "
+        f"| deve mostrar: {shows.get(s['nome'], '')}" + (f" | erros do jogo: {s['avisos']}" if s.get("avisos") else "")
+        if s.get("png") else f"- {s['nome']}: NAO SAIU ({s.get('erro')})" for s in shots)
+    real = ("FOTOS DO LUGAR REAL (compare forma, proporcao, cores, numero de andares, aberturas):\n"
+            + "\n".join(f"- {r}" for r in references)) if references else (
+        "Nao ha foto do lugar real: nao julgue a fidelidade, so os defeitos que se veem.")
+    prompt = (
+        "Voce e o diretor de arte do jogo. ABRA cada imagem abaixo com a sua ferramenta de ler arquivos e julgue somente "
+        "o que o pedido mudou, no estilo do proprio jogo (simples, poucos poligonos). Nao altere nenhum arquivo.\n"
+        "Procure: coisa flutuando, enterrada ou atravessada; face faltando ou piscando; textura esticada; letreiro "
+        "cortado, espelhado ou ilegivel; tamanho errado perto de carros e gente; cor ou luz que destoa; e o que foi "
+        "pedido e nao aparece. Nao invente defeito para ter o que dizer, e ignore o que ja existia em volta.\n"
+        "Angulo tapado ou mal escolhido nao e problema do trabalho: devolva outro em better_views, com o mesmo nome.\n"
+        "serious: true so para defeito que qualquer pessoa notaria na hora, ou para o pedido que nao aparece.\n"
+        'Responda SOMENTE JSON: {"approved": true/false, "looks": "como ficou, em 1 ou 2 frases simples", '
+        '"problems": [{"view": "nome", "what": "defeito, em linguagem simples", "fix": "como corrigir", "serious": false}], '
+        '"better_views": [{"nome": "o mesmo nome", "vista": "lat,lon,altura", "alvo": "lat,lon,altura"}]}\n\n'
+        f"PEDIDO:\n{instruction[:8000]}\n\nPRINTS DO JOGO:\n{pictures}\n\n{real}")
+    return _cli_call("visual_review", workdir or ".", prompt, log_fn=log_fn, avoid=avoid,
+                     parse=lambda out: json_with(out, "approved"))
 
 
 REVIEW_DIFF_LIMIT = 60000

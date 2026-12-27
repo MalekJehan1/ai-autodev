@@ -238,6 +238,24 @@ def agy_exec(workdir: str, prompt: str, model: str | None = None,
     return result
 
 
+def json_with(text: str, key: str) -> dict:
+    """The last JSON object in the answer that has `key` at the top level."""
+    import json as _json
+    decoder, found, i = _json.JSONDecoder(), None, 0
+    while (i := (text or "").find("{", i)) >= 0:
+        try:
+            obj, length = decoder.raw_decode(text[i:])
+        except _json.JSONDecodeError:
+            i += 1
+            continue
+        if key in obj:
+            found = obj
+        i += length
+    if found is None:
+        raise ValueError(f"resposta sem objeto json com {key}")
+    return found
+
+
 def extract_json(text: str | None) -> dict:
     import json as _json
     if not text or not text.strip():

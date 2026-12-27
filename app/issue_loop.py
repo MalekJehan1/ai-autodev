@@ -9,7 +9,7 @@ HOUR = 3600
 RETRYABLE = (
     (('servidor reiniciado',), 5, 5),
     (('recebeu envios seguidos', 'could not resolve host', 'unable to access', 'preparacao falhou'), 5, 300),
-    (('excedeu', 'jsondecodeerror', 'sem objeto json', 'resposta vazia', 'testes nao passaram',
+    (('excedeu', 'jsondecodeerror', 'sem objeto json', 'visual nao aprovado', 'resposta vazia', 'testes nao passaram',
       'testes finais falharam', 'revisao nao aprovou', 'conflito nao resolvido'), 1, 60),
 )
 

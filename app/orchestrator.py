@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 
-from . import agents
+from . import agents, visual
 from . import config as config_files
 from .llm import CONFIG
 from .tools.sandbox import Sandbox
@@ -386,7 +386,7 @@ def run_pipeline(job: Job):
 def finish_pipeline(job, test_command, branch, tasks, summaries):
     gcfg = job.cfg["git"]
     log = job.log
-    commit, rv = None, {}
+    commit, rv, looks = None, {}, None
     if test_command:
         log("--- FASE 3: TESTES + CORRECAO ---")
         log(f"{TEST_COMMAND_MARK}{test_command}")
@@ -396,6 +396,12 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
         base = diff_base(job)
         diff = tested = full_diff(job, base)
         job._check_cancel()
+        if diff.strip():
+            looks = visual.run(job, diff, base, git)
+            if full_diff(job, base) != diff:  # the visual fixes go through the suite like any other code
+                if test_command:
+                    test_until_green(job, test_command)
+                diff = tested = full_diff(job, base)
         log("--- FASE 4: REVISAO ---")
         if not diff.strip():
             rv = {"approved": True}
@@ -446,5 +452,5 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
     job.result = {"tasks": len(tasks), "summaries": summaries, "test_command": test_command,
                   "no_tasks_planned": getattr(job, "no_tasks_planned", False),
                   "commit": commit, "summary": rv.get("summary") or "",
-                  "manual_checks": rv.get("manual_checks") or [], "backends": sorted(job.sandbox.used)}
+                  "manual_checks": rv.get("manual_checks") or [], "backends": sorted(job.sandbox.used), "visual": looks}
     log(f"=== JOB {job.id} CONCLUIDO ===")

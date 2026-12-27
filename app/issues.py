@@ -130,12 +130,28 @@ class GitHub:
         self._comment(number, f"🤖 **AutoDev: preciso de uma pessoa aqui**\n\n{quiet(reason)}\n\n"
                               f"Para eu tentar de novo, responda se for preciso e tire a etiqueta `{self.stuck}`.")
 
+    @staticmethod
+    def _visual(v):
+        if not v:
+            return ""
+        if not v.get("views"):
+            return f"**Visual:** sem prints. {quiet(v.get('reason'))}\n\n"
+        lines = [f"**Visual: {v['status']}**" + (f". {quiet(v.get('looks'))}" if v.get("looks") else "")]
+        lines += [f"- Ficou diferente do ideal: {quiet(p)}" for p in v.get("problems") or []]
+        if v["status"] != "sem prints" and not v.get("references"):
+            lines.append("- Não havia foto do lugar real na issue, então a semelhança não foi conferida.")
+        lines.append("- Para ver os mesmos ângulos no `npm run dev`, ponha no endereço:")
+        lines += [f"  - {x['nome']}: `?vista={x['vista']}&alvo={x['alvo']}&hora={x['hora']}"
+                  + (f"&clima={x['clima']}" if x.get("clima") else "") + "`" for x in v["views"]]
+        return "\n".join(lines) + "\n\n"
+
     def finish(self, number, result):
         checks = "\n".join(f"- [ ] {quiet(c)}" for c in result.get("manual_checks") or [])
         self._edit(number, "--remove-label", self.doing, "--remove-label", self.label,
                    *(["--add-label", self.done_label] if self.done_label else []))
         self._comment(number, f"🤖 **AutoDev: enviado, falta alguém testar**\n\n{quiet(result.get('summary'))}\n\n"
                               f"Commit: {result['commit']}\nTestes automáticos e revisão passaram.\n\n"
+                              + self._visual(result.get("visual"))
                               + (f"**Para conferir**\n{checks}\n\n" if checks else "")
                               + "Se estiver certo, feche a issue. Se não, comente o que faltou e ponha a etiqueta "
                               f"`{self.label}` de novo.")

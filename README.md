@@ -187,6 +187,17 @@ projects:
 Para mudar a ordem dos modelos so por uns dias, use `routing.temporary` com `until: AAAA-MM-DD` e os `profiles` que
 mudam. Depois da data, os normais voltam sozinhos.
 
+### Conferencia visual
+
+Com `projects.<repo>.visual`, depois dos testes o AutoDev tira prints do que mudou, um modelo que enxerga julga, outro
+corrige, ate `max_rounds` vezes. Defeito grave que sobra trava a issue; ressalva pequena vai no comentario.
+
+- O projeto fornece a ferramenta: `command` recebe `{requests}` (JSON com nome, vista, alvo, hora, clima) e `{out}` (pasta
+  onde ela grava os PNG e o `vistas.json`). `paths` diz que arquivos mudam a tela.
+- **Fotos de referencia:** imagens anexadas na issue ou em comentario do time. Sem foto, so se procuram defeitos.
+- Perfis: `visual_plan` escolhe os angulos, `visual_review` olha e `visual` corrige.
+- `autodev.py prints N` abre os prints da issue N, guardados em `data/visual/`.
+
 ### Protecoes
 
 - `git push` simples de um agente falha (`pushurl` bloqueada) e o `gh` dele fica sem login. Isso evita acidente, mas nao

@@ -82,7 +82,7 @@ def references(job):
     local = os.path.join(LOCAL_REFERENCES, f"issue-{job.issue}")
     if job.issue and os.path.isdir(local):
         os.makedirs(folder, exist_ok=True)
-        for name in sorted(os.listdir(local))[:6]:
+        for name in sorted(os.listdir(local))[:12]:
             if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
                 found.append(shutil.copyfile(os.path.join(local, name), os.path.join(folder, f"local-{name}")))
     return found

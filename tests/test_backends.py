@@ -28,6 +28,10 @@ with patch.object(agents, 'live', lambda c: ROUTES), patch.dict(agents.CONFIG, {
         except RateLimitError: pass
 routing.COOLDOWNS.clear()
 
+week = {'profiles': {'easy': 1, 'hard': 2}, 'temporary': {'until': '2027-01-03', 'profiles': {'easy': 9}}}
+assert routing.in_force(week, '2027-01-03')['profiles'] == {'easy': 9, 'hard': 2}
+assert routing.in_force(week, '2027-01-04')['profiles'] == {'easy': 1, 'hard': 2}
+
 stages = []
 with patch.object(agents, '_cli_call', side_effect=lambda stage, *a, **k: stages.append(stage) or {'approved': True}):
     agents.review('d', 'i', easy=True)  # no light profile configured: the normal one

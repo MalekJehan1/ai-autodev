@@ -1,4 +1,5 @@
 """Task profiles and provider quota cooldowns."""
+import datetime
 import time
 
 import yaml
@@ -19,7 +20,15 @@ def live(config):
             _live["version"] = version
     except (OSError, yaml.YAMLError):
         pass  # keep the last good profiles (or the startup ones)
-    return {**config, "routing": _live["routing"] or config.get("routing", {})}
+    return {**config, "routing": in_force(_live["routing"] or config.get("routing", {}))}
+
+
+def in_force(routing, today=None):
+    """`routing.temporary: {until: YYYY-MM-DD, profiles: ...}` replaces those profiles through that day."""
+    temporary = routing.get("temporary") or {}
+    if not temporary.get("until") or str(today or datetime.date.today()) > str(temporary["until"]):
+        return routing
+    return {**routing, "profiles": {**routing.get("profiles", {}), **(temporary.get("profiles") or {})}}
 
 
 def difficulty(task):

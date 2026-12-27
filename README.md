@@ -184,6 +184,9 @@ projects:
       - Regras do projeto, enviadas a todos os agentes.
 ```
 
+Para mudar a ordem dos modelos so por uns dias, use `routing.temporary` com `until: AAAA-MM-DD` e os `profiles` que
+mudam. Depois da data, os normais voltam sozinhos.
+
 ### Protecoes
 
 - `git push` simples de um agente falha (`pushurl` bloqueada) e o `gh` dele fica sem login. Isso evita acidente, mas nao

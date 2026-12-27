@@ -142,7 +142,8 @@ escolher issue -> marcar como sua -> testar a branch -> planejar -> programar ->
 - **Escolha:** pula issue de outra pessoa, com etiqueta de `skip_labels` ou com "Depende de: #n" ainda aberta
   (dependencia com `done_label` conta como pronta). `first_labels` passam na frente; depois, a de menor numero.
 - **Entrega:** comenta o que mudou e o que conferir, troca `auto` por `done_label` e deixa a issue aberta.
-- **Nao conseguiu:** comenta o motivo, poe `auto-travada` e segue para a proxima. Tire a etiqueta para tentar de novo.
+- **Nao conseguiu:** comenta o motivo, poe `auto-travada` e segue para a proxima. Tire a etiqueta e ele continua do trabalho guardado,
+  comecando pelo que a revisao recusou e lendo os comentarios novos.
 - **Tres falhas seguidas:** pausa de 6 horas, porque o problema deve ser geral.
 - **Quota esgotada:** espera e continua do ponto em que parou, quantas vezes precisar.
 - **Branch ja quebrada:** devolve a issue e espera alguem consertar, em vez de mexer no que nao e dela.

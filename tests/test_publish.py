@@ -39,8 +39,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                'limits': {'max_fix_attempts': 2}}
     suites, reviews = [], []
 
-    def run(job_id, code, resume=False, review=None, suite=None, resolve=None, **git_over):
-        cfg = {**project, 'git': {**project['git'], **git_over}}
+    def run(job_id, code, resume=False, review=None, suite=None, resolve=None, rejected='', fixes=1, **git_over):
+        cfg = {**project, 'limits': {'max_fix_attempts': 2, 'max_review_fixes': fixes}, 'git': {**project['git'], **git_over}}
         with patch.dict(CONFIG, {'projects': {url: cfg}}):
             job = o.Job(job_id, url, f'[[issue:7]] faz', str(tmp / 'ws'), lambda l: None)
         def coder(task, sandbox, ctx):
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
              patch.object(agents, 'run_tests', suite or (lambda *a: (suites.append(1), (True, ''))[1])), \
              patch.object(agents, 'fix_failures', lambda *a: ''), \
              patch.object(agents, 'resolve_conflicts', resolve or (lambda *a: '')):
-            (o.resume_pipeline(job, 'x') if resume else o.run_pipeline(job))
+            (o.resume_pipeline(job, 'x', rejected) if resume else o.run_pipeline(job))
         return job
 
     # New file reaches the reviewer with content; the reviewer avoids who coded; lands on dev only.
@@ -93,6 +93,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # Accents saved as ANSI are caught even though the suite is green.
     try: run('j7', lambda d: (d / 'fala.json').write_bytes('"olá"'.encode('cp1252'))); raise SystemExit('deveria falhar')
     except RuntimeError as e: assert 'testes nao passaram' in str(e)
+
+    # The review may refuse more than once; when it still refuses, resuming starts from what it said.
+    todo = []
+    def picky(times):
+        left = [times]
+        def review(diff, ctx, **k):
+            left[0] -= 1
+            return {'approved': left[0] < 0, 'issues': ['torto'], 'fix_instruction': 'arrume', 'commit_message': 'feat: y'}
+        return review
+    step = lambda d: (todo.append(1), (d / 'r.txt').write_text(str(len(todo)) + chr(10)))
+    run('j8', step, review=picky(2), fixes=2); assert len(todo) == 3
+    before = g(remote, 'rev-parse', 'dev')
+    try: run('j9', step, review=picky(9), fixes=2); raise SystemExit('deveria falhar')
+    except RuntimeError as e: assert str(e).startswith(o.REJECTED) and g(remote, 'rev-parse', 'dev') == before
+    n = len(todo); run('j9', step, resume=True, rejected="['torto']")
+    assert len(todo) == n + 1 and g(remote, 'rev-parse', 'dev') != before
 
     # Broken branch: stops before planning.
     try: run('j6', lambda d: 1 / 0, suite=lambda *a: (False, 'vermelho')); raise SystemExit('deveria falhar')

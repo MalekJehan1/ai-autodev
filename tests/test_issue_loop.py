@@ -116,4 +116,16 @@ for _ in range(3):
     if s['status'] == 'working': tick_issues(cfg, s, a, g, T); tick_issues(cfg, s, a, g, T)
 assert s['status'] == 'pausa' and len(events) == 2
 tick_issues(cfg, s, a, g, T + 3600); assert s['issue'] is None
+import app.issue_loop as loop
+a, g, s = start(1)  # 'stuck' label removed: the same job goes on, with the new comments, never from zero
+a.phase = '--- FASE 4: REVISAO ---'
+a.end('failed', 'RuntimeError: x'); tick_issues(cfg, s, a, g, T); assert g.log[-1] == ('park', 1)
+g.queue = [1]; loop.has_work = lambda job: True
+tick_issues(cfg, s, a, g, 2e9); tick_issues(cfg, s, a, g, 2e9)
+assert a.posts == ['/jobs', '/jobs/j0/resume'] and s['issue']['job_id'] == 'j0' and s['status'] == 'working'
+s['issue']['job_id'] = None  # crash right after resuming: adopts it, no second job
+tick_issues(cfg, s, a, g, 2e9); assert s['issue']['job_id'] == 'j0' and len(a.posts) == 2
+a.end('done', commit='abc'); tick_issues(cfg, s, a, g, 2e9)
+g.queue = [1]; tick_issues(cfg, s, a, g, 2e9); tick_issues(cfg, s, a, g, 2e9)
+assert a.posts[-1] == '/jobs' and s['issue']['job_id'] == 'j1'  # finished before: asked again means new work
 print('PASS: issue choice, trust, claim, crash recovery, quota, parking, broken base, pause')

@@ -25,6 +25,7 @@ models:
 limits:
   max_agent_iterations: 40   # (backend api) passos maximos do agente por tarefa
   max_fix_attempts: 5        # ciclos teste->correcao antes de falhar o job
+  max_review_fixes: 3        # vezes que corrige o que a revisao recusou antes de parar
   shell_timeout: 600         # segundos por comando shell direto
   agent_timeout: 5400        # segundos por chamada de agente CLI (codex/opencode)
   max_output_chars: 20000

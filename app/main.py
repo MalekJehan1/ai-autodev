@@ -24,6 +24,10 @@ class JobIn(BaseModel):
     instruction: str
 
 
+class AgainIn(BaseModel):
+    instruction: str | None = None
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -70,9 +74,9 @@ def recover_statuses():
 
 
 @app.post("/jobs/{job_id}/resume")
-def resume_job(job_id: str):
+def resume_job(job_id: str, body: AgainIn | None = None):
     try:
-        queue.resume(job_id)
+        queue.resume(job_id, body and body.instruction)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"job_id": job_id, "status": "queued", "resume_from": "tests_review"}
@@ -86,9 +90,9 @@ def continuous_status():
 
 
 @app.post("/jobs/{job_id}/retry")
-def retry_job(job_id: str):
+def retry_job(job_id: str, body: AgainIn | None = None):
     try:
-        queue.retry(job_id)
+        queue.retry(job_id, body and body.instruction)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"job_id": job_id, "status": "queued", "resume_from": "existing_workspace"}

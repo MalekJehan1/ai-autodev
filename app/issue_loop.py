@@ -1,6 +1,7 @@
 """One GitHub issue at a time: claim, run the job, report back, next."""
 import logging
 import time
+from pathlib import Path
 
 log = logging.getLogger('continuous')
 
@@ -14,6 +15,19 @@ RETRYABLE = (
 )
 
 
+def has_work(job_id):
+    return (Path(__file__).resolve().parent.parent / 'workspace' / job_id / '.git').is_dir()
+
+
+def unfinished(jobs, repo, marker):
+    """The issue's last job, when it stopped halfway: someone took the 'stuck' label off, so its work goes on."""
+    last = max((j for j in jobs if j['repo'] == repo and marker in j['instruction']),
+               key=lambda j: j['created'], default=None)
+    if last and last['status'] in ('failed', 'interrupted', 'running', 'queued') and has_work(last['id']):
+        return last
+    return None
+
+
 def tick_issues(config, state, request, gh, now=None):
     """One step of the loop. An issue that fails is parked and the loop moves on.
     Returns the notifications to send."""
@@ -25,8 +39,14 @@ def tick_issues(config, state, request, gh, now=None):
         marker = f"[[issue:{current['number']}]]"
         mine = [j for j in jobs if j['repo'] == config['repo'] and marker in j['instruction']
                 and j['created'] >= current['claimed_at']]
+        old = None if mine else unfinished(jobs, config['repo'], marker)
         if mine:
             current['job_id'] = max(mine, key=lambda j: j['created'])['id']
+        elif old:
+            if old['status'] in ('failed', 'interrupted'):
+                restart_job(old['id'], request, gh.instruction(current['number']))
+            current['job_id'] = old['id']
+            log.info('Issue #%s: continua o job %s', current['number'], old['id'])
         else:
             created = request('/jobs', {'repo': config['repo'], 'instruction': gh.instruction(current['number'])})
             current['job_id'] = created['job_id']
@@ -54,11 +74,12 @@ def tick_issues(config, state, request, gh, now=None):
     return []
 
 
-def restart_job(job_id, request):
+def restart_job(job_id, request, instruction=None):
     """Resume from the tests when coding had finished; otherwise plan again on the same workspace."""
     phases = [e['line'] for e in request(f'/jobs/{job_id}/logs') if '--- FASE ' in e['line']]
     coded = bool(phases) and any(f'FASE {n}:' in phases[-1] for n in (3, 4, 5))
-    request(f'/jobs/{job_id}/{"resume" if coded else "retry"}', {})
+    request(f'/jobs/{job_id}/{"resume" if coded else "retry"}',
+            {'instruction': instruction} if instruction else {})
 
 
 def settle_issue(config, state, request, gh, now):

@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from .orchestrator import TEST_COMMAND_MARK, Job, run_pipeline, resume_pipeline
+from .orchestrator import REJECTED, TEST_COMMAND_MARK, Job, run_pipeline, resume_pipeline
 
 log = logging.getLogger("queue")
 
@@ -64,7 +64,7 @@ def submit(repo: str, instruction: str) -> str:
     return job_id
 
 
-def _worker(job_id: str, repo: str, instruction: str, resume_test_command=None):
+def _worker(job_id: str, repo: str, instruction: str, resume_test_command=None, rejected=""):
     def run():
         job = Job(job_id, repo, instruction, WORKSPACE, log_fn=lambda l: add_log(job_id, l))
         _jobs[job_id] = job
@@ -74,7 +74,7 @@ def _worker(job_id: str, repo: str, instruction: str, resume_test_command=None):
                 if resume_test_command is None:
                     run_pipeline(job)
                 else:
-                    resume_pipeline(job, resume_test_command)
+                    resume_pipeline(job, resume_test_command, rejected)
         except InterruptedError as e:
             job.status = "cancelled"
             job.error = str(e)
@@ -146,7 +146,13 @@ def test_command_from_logs(lines):
     return next((l[2:] for l in lines[phase3:] if l.startswith("$ ")), None)
 
 
-def resume(job_id):
+def rejection_from_logs(lines):
+    """What the review refused, only when that is how the last run ended."""
+    end = next((l for l in reversed(lines) if l.startswith(("FALHA: ", "RETOMADA: "))), "")
+    return end.split(REJECTED, 1)[1] if REJECTED in end else ""
+
+
+def resume(job_id, instruction=None):
     with _lock:
         con = _db()
         row = con.execute("SELECT repo,instruction,status FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -161,14 +167,16 @@ def resume(job_id):
         if not command:
             con.close()
             raise ValueError("Comando de teste nao encontrado para retomada")
-        con.execute("UPDATE jobs SET status='queued',error=NULL,updated=? WHERE id=?", (time.time(),job_id))
+        instruction = instruction or row[1]
+        con.execute("UPDATE jobs SET status='queued',error=NULL,instruction=?,updated=? WHERE id=?",
+                    (instruction, time.time(), job_id))
         con.commit()
         con.close()
-    _worker(job_id,row[0],row[1],resume_test_command=command)
+    _worker(job_id, row[0], instruction, resume_test_command=command, rejected=rejection_from_logs(lines))
     return job_id
 
 
-def retry(job_id):
+def retry(job_id, instruction=None):
     with _lock:
         con = _db()
         row = con.execute("SELECT repo,instruction,status FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -178,7 +186,9 @@ def retry(job_id):
         if any(job.status == "running" for job in _jobs.values()):
             con.close()
             raise ValueError("Aguarde o job ativo")
-        con.execute("UPDATE jobs SET status='queued',error=NULL,updated=? WHERE id=?", (time.time(),job_id))
+        instruction = instruction or row[1]
+        con.execute("UPDATE jobs SET status='queued',error=NULL,instruction=?,updated=? WHERE id=?",
+                    (instruction, time.time(), job_id))
         con.commit(); con.close()
-    _worker(job_id,row[0],row[1])
+    _worker(job_id, row[0], instruction)
     return job_id

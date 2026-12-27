@@ -228,7 +228,7 @@ def publish(job, branch, test_command):
                 rv = agents.review(full_diff(job, upstream), job.context, workdir=job.dir,
                                    log_fn=job.log, avoid=job.sandbox.used)
                 if not rv.get("approved", False):
-                    raise RuntimeError(f"revisao nao aprovou as alteracoes: {rv.get('issues', '')}")
+                    raise RuntimeError(f"{REJECTED}{rv.get('issues', '')}")
             git(["add", "-A"], job.dir)
             if git(["diff", "--cached", "--name-only"], job.dir):
                 git(["commit", "--amend", "--no-edit"], job.dir)
@@ -242,7 +242,8 @@ def publish(job, branch, test_command):
     raise RuntimeError(f"{branch} recebeu envios seguidos; tentar de novo mais tarde")
 
 
-def resume_pipeline(job, test_command):
+def resume_pipeline(job, test_command, rejected=""):
+    """rejected: what the last review refused, so the work goes on from there instead of being judged again as it was."""
     job.status = "running"
     job.log("RETOMADA: preservando codigo, repetindo testes e revisao antes de publicar")
     if not os.path.isdir(os.path.join(job.dir, ".git")):
@@ -255,7 +256,13 @@ def resume_pipeline(job, test_command):
         git(["checkout", branch], job.dir)
     prepare_repo(job)
     run_setup(job)
+    if rejected:
+        job.log(f"corrigindo primeiro o que a ultima revisao recusou: {rejected}")
+        review_fix(job, "A ultima revisao recusou o trabalho por estes problemas. Corrija todos, com teste:\n" + rejected)
     finish_pipeline(job, test_command, branch, [], [])
+
+
+REJECTED = "revisao nao aprovou as alteracoes: "
 
 
 class Job:
@@ -385,6 +392,12 @@ def run_pipeline(job: Job):
     finish_pipeline(job, test_command, branch, tasks, summaries)
 
 
+def review_fix(job, detail):
+    agents.code_task({"id": "fix", "title": "Ajustes da revisao", "detail": detail, "verify": "rodar os testes"},
+                     job.sandbox, job.context)
+    job.remember_backends()
+
+
 def finish_pipeline(job, test_command, branch, tasks, summaries):
     gcfg = job.cfg["git"]
     log = job.log
@@ -411,17 +424,17 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
         else:
             easy = bool(tasks) and all(agents.difficulty(t) == "easy" for t in tasks)
             rv = agents.review(diff, job.context, workdir=job.dir, log_fn=log, avoid=job.sandbox.used, easy=easy)
-        if not rv.get("approved", True) and rv.get("fix_instruction"):
+        for _ in range(job.cfg["limits"].get("max_review_fixes", 1)):
+            if rv.get("approved", True) or not rv.get("fix_instruction"):
+                break
+            job._check_cancel()
             log(f"revisor pediu ajustes: {rv.get('issues')}")
-            agents.code_task({"id": "fix", "title": "Ajustes da revisao",
-                              "detail": rv["fix_instruction"], "verify": "rodar os testes"},
-                             job.sandbox, job.context)
-            job.remember_backends()
+            review_fix(job, rv["fix_instruction"])
             rv = agents.review(full_diff(job, base), job.context, workdir=job.dir, log_fn=log,
                                avoid=job.sandbox.used)
 
         if not rv.get("approved", False):
-            raise RuntimeError(f"revisao nao aprovou as alteracoes: {rv.get('issues', '')}")
+            raise RuntimeError(f"{REJECTED}{rv.get('issues', '')}")
         # Valida o estado final se algo mudou desde a suite (ajustes da revisao, revisor que editou).
         if test_command and full_diff(job, base) != tested:
             ok, out = run_suite(job, test_command)

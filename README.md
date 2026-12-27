@@ -154,6 +154,7 @@ escolher issue -> marcar como sua -> testar a branch -> planejar -> programar ->
 .venv\Scripts\python autodev.py continuar
 .venv\Scripts\python autodev.py log        # acompanha o job atual
 .venv\Scripts\python autodev.py proxima    # qual issue seria a proxima
+.venv\Scripts\python autodev.py reiniciar  # espera o job atual e sobe com codigo/config novos
 ```
 
 Precisa do `gh` com login feito. As etiquetas sao criadas sozinhas.

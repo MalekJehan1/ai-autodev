@@ -111,8 +111,9 @@ def plan(instruction: str, tree: str, workdir: str = None, log_fn=None, stage: s
            '"verify": "como verificar", "difficulty": "easy|medium|hard"}]}\n'
            'difficulty: "easy" = tarefa mecanica, poucos arquivos, sem decisoes de arquitetura '
            '(docs, marcacao de TODO, wiring simples, renomear, ajustes de configuracao); '
-           '"medium" = implementacao localizada e testes comuns; '
-           '"hard" = seguranca, arquitetura, logica nova, tempo real, concorrencia, testes complexos ou multi-arquivos.')
+           '"medium" = o normal: funcionalidade com caminho claro, mesmo em varios arquivos e com testes novos; '
+           '"hard" = so quando o caminho e incerto ou um erro sai caro: bug sem causa conhecida, fisica, concorrencia, '
+           'tempo real, seguranca, mudanca de arquitetura. Hard usa o modelo mais caro: na duvida, medium.')
     system = (
         "Voce e um tech lead. Receba uma instrucao e a arvore de arquivos de um projeto "
         "e produza um plano de execucao autonomo. Quebre em tarefas pequenas, ordenadas e "

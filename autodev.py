@@ -1,5 +1,8 @@
-"""Controle do AutoDev: python autodev.py [status|pausar|continuar|log|proxima]"""
+"""Controle do AutoDev: python autodev.py [status|pausar|continuar|log|proxima|reiniciar]
+
+reiniciar: espera o job atual terminar e sobe o servidor com o codigo e a configuracao novos (Windows)."""
 import json
+import subprocess
 import sys
 import time
 import urllib.error
@@ -42,6 +45,23 @@ def follow():
         time.sleep(3)
 
 
+def restart():
+    was_paused = PAUSE.exists()
+    PAUSE.touch()  # nothing new starts while we wait
+    print("Esperando o job atual terminar...", flush=True)
+    while any(j["status"] in ("running", "queued") for j in api("/jobs")):
+        time.sleep(10)
+    time.sleep(12)  # lets the controller notice the pause before it is stopped
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", r"""
+Stop-ScheduledTask -TaskName AutoDev
+Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match 'run_(server|continuous)\.py' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-ScheduledTask -TaskName AutoDev"""], check=True)
+    if not was_paused:
+        PAUSE.unlink(missing_ok=True)
+    print("Reiniciado.")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     command = sys.argv[1] if len(sys.argv) > 1 else "status"
@@ -61,6 +81,8 @@ def main():
         from app.issues import GitHub
         issue = GitHub(settings()).pick()
         print(f"#{issue['number']} {issue['title']}" if issue else "Nenhuma issue pronta.")
+    elif command == "reiniciar":
+        restart()
     elif command == "status":
         status()
     else:

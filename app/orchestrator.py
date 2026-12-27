@@ -123,6 +123,25 @@ def run_suite(job, test_command):
     return agents.run_tests(test_command, job.sandbox, job.cfg["limits"]["shell_timeout"])
 
 
+def failed_test_files(out, workdir):
+    """Files vitest says failed, or [] when the output does not let us be sure we have them all."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    total = re.search(r"^\s*Test Files\s+(\d+) failed", text, re.MULTILINE)
+    if not total or re.search(r"^\s*Errors\s+\d+ error", text, re.MULTILINE):
+        return []
+    # These go into a shell command: plain paths of files that exist, nothing else.
+    files = sorted({f for f in re.findall(r"^\s*FAIL\s+(\w[\w./@-]*\.(?:test|spec)\.\w+)(?=\s|$)", text, re.MULTILINE)
+                    if ".." not in f and os.path.isfile(os.path.join(workdir, f))})
+    return files if len(files) == int(total[1]) else []
+
+
+def retry_command(job, test_command, out):
+    """Only the failed files plus whatever the failure kept from running; the whole suite when in doubt."""
+    short = job.cfg["pipeline"].get("retry_command")
+    files = failed_test_files(out, job.dir) if short else []
+    return short.replace("{files}", " ".join(files)) if files else test_command
+
+
 def check_baseline(job, test_command):
     """The untouched branch must pass, or every task would try to fix someone else's break."""
     if not test_command or not job.cfg["pipeline"].get("check_baseline"):
@@ -130,8 +149,10 @@ def check_baseline(job, test_command):
     job.log("--- BASE: testando a branch antes de mudar ---")
     ok, out = run_suite(job, test_command)
     if not ok:
-        job.log("base falhou; repetindo para descartar teste instavel")
-        ok, out = run_suite(job, test_command)
+        again = retry_command(job, test_command, out)
+        job.log("base falhou; repetindo " + ("tudo" if again == test_command else "so o que falhou")
+                + " para descartar teste instavel")
+        ok, out = run_suite(job, again)
     if not ok:
         raise RuntimeError(f"{BROKEN_BASE}: {out[-2500:]}")
 

@@ -182,6 +182,8 @@ projects:
       setup_command: npm ci
       test_command: npm test && npm run build
       check_baseline: true           # testa a branch antes de mudar
+      # Se a base falhar, repete so os arquivos que falharam (vitest) e o que a falha impediu de rodar.
+      retry_command: npx --no-install vitest run {files} && npm run build
     rules: |
       - Regras do projeto, enviadas a todos os agentes.
 ```

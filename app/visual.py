@@ -18,6 +18,8 @@ from . import agents
 from .config import BASE
 
 GALLERY = os.path.join(BASE, "data", "visual")
+# Photos that stay on this PC (never on GitHub nor in the commit): issue-N/*.png|jpg|webp
+LOCAL_REFERENCES = os.path.join(BASE, "data", "referencias")
 POINT = re.compile(r"^-?\d{1,3}(\.\d+)?,-?\d{1,3}(\.\d+)?(,\d{1,3}(\.\d+)?)?$")
 WEATHER = {"", "sol", "nublado", "chuva", "cerracao", "geada"}
 # Only GitHub's own attachment hosts: the login token goes there and nowhere else.
@@ -70,6 +72,32 @@ def fetch_references(text, folder, log, download=_download):
             f.write(data)
         found.append(path)
     return found
+
+
+def references(job):
+    """Photos of the real place, copied inside .git: every agent can open them and they never reach the commit."""
+    folder = os.path.join(job.dir, ".git", "autodev-visual", "referencias")
+    shutil.rmtree(folder, ignore_errors=True)
+    found = fetch_references(job.instruction, folder, job.log)
+    local = os.path.join(LOCAL_REFERENCES, f"issue-{job.issue}")
+    if job.issue and os.path.isdir(local):
+        os.makedirs(folder, exist_ok=True)
+        for name in sorted(os.listdir(local))[:6]:
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                found.append(shutil.copyfile(os.path.join(local, name), os.path.join(folder, f"local-{name}")))
+    return found
+
+
+def brief(job):
+    """Whoever plans and codes sees the photos too, not only whoever judges the result."""
+    if not job.cfg.get("visual"):
+        return ""
+    photos = references(job)
+    if not photos:
+        return ""
+    job.log(f"{len(photos)} fotos de referencia para quem programa")
+    return ("\n\nFOTOS DE REFERENCIA (abra antes de planejar e de programar; servem de inspiracao, nao de copia exata; "
+            "nao as inclua no repositorio nem reproduza marcas):\n" + "\n".join(f"- {p}" for p in photos))
 
 
 def valid_views(views, limit):
@@ -135,8 +163,8 @@ def run(job, diff, base, git):
         return {"status": "sem prints", "reason": reason, "views": []}
     # Inside .git: agents can open them and they can never end up in the commit.
     work = os.path.join(job.dir, ".git", "autodev-visual")
-    references = fetch_references(job.instruction, os.path.join(work, "referencias"), log)
-    log(f"{len(views)} prints, {len(references)} fotos de referencia")
+    photos = references(job)
+    log(f"{len(views)} prints, {len(photos)} fotos de referencia")
     rounds, verdict = [], {}
     limit = cfg.get("max_rounds", 3)
     for number in range(1, limit + 1):
@@ -144,10 +172,10 @@ def run(job, diff, base, git):
         folder = os.path.join(work, f"rodada-{number}")
         shots = shoot(job, views, folder)
         if not shots:
-            save_gallery(job, rounds, references)
+            save_gallery(job, rounds, photos)
             return {"status": "sem prints", "reason": "a ferramenta de prints falhou", "views": views}
         seen = [s for s in shots if s.get("png")]
-        verdict = agents.visual_review(shots, views, references, job.context, workdir=job.dir, log_fn=log,
+        verdict = agents.visual_review(shots, views, photos, job.context, workdir=job.dir, log_fn=log,
                                        avoid=job.sandbox.used) if seen else \
             {"approved": False, "problems": [{"what": "o jogo nao abriu: " + "; ".join(
                 f"{s['nome']}: {s.get('erro')} {s.get('avisos') or ''}" for s in shots), "serious": True}]}
@@ -167,18 +195,18 @@ def run(job, diff, base, git):
                 "detail": "Abra os prints e corrija a causa no codigo ou no modelo. Problemas:\n"
                           + "\n".join(f"- [{p.get('view', '')}] {p.get('what')} | sugestao: {p.get('fix', '')}" for p in problems)
                           + f"\n\nPrints atuais:\n{pictures}\n"
-                          + ("Fotos do lugar real:\n" + "\n".join(references) if references else ""),
+                          + ("Fotos do lugar real:\n" + "\n".join(photos) if photos else ""),
                 "verify": "tirar os mesmos prints de novo e olhar; rodar os testes do que mudou"}, job.sandbox, job.context)
             job.remember_backends()
         elif not moved:
             break
-    save_gallery(job, rounds, references)
+    save_gallery(job, rounds, photos)
     left = [p for p in verdict.get("problems") or [] if isinstance(p, dict)]
     serious = [str(p.get("what")) for p in left if p.get("serious")]
     if serious:
         raise RuntimeError("visual nao aprovado: " + "; ".join(serious)[:1500])
     return {"status": "aprovado" if not left else "com ressalvas", "rounds": len(rounds),
-            "references": len(references), "problems": [str(p.get("what")) for p in left],
+            "references": len(photos), "problems": [str(p.get("what")) for p in left],
             "looks": verdict.get("looks") or "",
             "views": [{k: v[k] for k in ("nome", "vista", "alvo", "hora", "clima")} for v in views]}
 

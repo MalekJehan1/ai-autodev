@@ -49,6 +49,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         for v in views: (folder / f"{v['nome']}.png").write_bytes(PNG)
         (folder / 'vistas.json').write_text(json.dumps([{**v, 'png': str(folder / f"{v['nome']}.png"), 'erro': None, 'avisos': []} for v in views]))
         return 'exit_code=0'
+    # Photos kept on this PC reach the coder and the judge, inside .git only.
+    (tmp / 'ref/issue-5').mkdir(parents=True); (tmp / 'ref/issue-5/a.png').write_bytes(PNG); (tmp / 'ref/issue-5/x.txt').write_text('x')
+    with patch.object(visual, 'LOCAL_REFERENCES', str(tmp / 'ref')):
+        assert 'local-a.png' in visual.brief(job()) and 'x.txt' not in visual.brief(job())
+        assert visual.brief(job(cfg={})) == '' and len(visual.references(job())) == 1
+        assert (repo / '.git/autodev-visual/referencias/local-a.png').exists()
+    assert visual.brief(job()) == ''
+
     fixes = []
     def go(verdicts, views=(ok,), **k):
         calls.clear(); fixes.clear()

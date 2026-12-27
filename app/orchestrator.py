@@ -329,6 +329,8 @@ def run_pipeline(job: Job):
     if fresh:
         check_baseline(job, job.cfg["pipeline"]["test_command"])
 
+    if has_git:
+        job.instruction += visual.brief(job)
     tree = job.sandbox.list_tree()
     job._check_cancel()
 

@@ -295,7 +295,8 @@ def visual_review(shots, views, references, instruction, workdir: str = None, lo
         f"- {s['nome']}: {s['png']} | {s.get('hora')} {s.get('clima') or ''} | camera em {s['vista']} olhando para {s['alvo']} "
         f"| deve mostrar: {shows.get(s['nome'], '')}" + (f" | erros do jogo: {s['avisos']}" if s.get("avisos") else "")
         if s.get("png") else f"- {s['nome']}: NAO SAIU ({s.get('erro')})" for s in shots)
-    real = ("FOTOS DO LUGAR REAL (compare forma, proporcao, cores, numero de andares, aberturas):\n"
+    real = ("FOTOS DO LUGAR REAL (referencia, nao copia: compare forma, proporcao, cores e o que da a cara do lugar; so e "
+            "problema o que deixa o lugar irreconhecivel, ou o que o pedido exige):\n"
             + "\n".join(f"- {r}" for r in references)) if references else (
         "Nao ha foto do lugar real: nao julgue a fidelidade, so os defeitos que se veem.")
     prompt = (

@@ -194,7 +194,7 @@ corrige, ate `max_rounds` vezes. Defeito grave que sobra trava a issue; ressalva
 
 - O projeto fornece a ferramenta: `command` recebe `{requests}` (JSON com nome, vista, alvo, hora, clima) e `{out}` (pasta
   onde ela grava os PNG e o `vistas.json`). `paths` diz que arquivos mudam a tela.
-- **Fotos de referencia:** imagens anexadas na issue ou em comentario do time. Sem foto, so se procuram defeitos.
+- **Fotos de referencia:** imagens anexadas na issue ou em comentario do time, ou guardadas so neste PC em `data/referencias/issue-N/`. Quem planeja e programa tambem as recebe. Sem foto, so se procuram defeitos.
 - Perfis: `visual_plan` escolhe os angulos, `visual_review` olha e `visual` corrige.
 - `autodev.py prints N` abre os prints da issue N, guardados em `data/visual/`.
 

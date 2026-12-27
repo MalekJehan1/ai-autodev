@@ -1,4 +1,6 @@
-"""Controle do AutoDev: python autodev.py [status|pausar|continuar|log|proxima|reiniciar|prints N]
+"""Controle do AutoDev: python autodev.py [status|painel|pausar|continuar|log|proxima|reiniciar|prints N]
+
+painel: abre no navegador a pagina com a tarefa atual, a fila e os prints.
 
 prints N: abre no navegador os prints da issue N.
 
@@ -92,6 +94,9 @@ def main():
             webbrowser.open(Path(page).as_uri())
         else:
             print("Prints guardados:", ", ".join(p.name for p in sorted(folder.glob("*"))) if folder.exists() else "nenhum")
+    elif command == "painel":
+        import webbrowser
+        webbrowser.open("http://localhost:8000")
     elif command == "reiniciar":
         restart()
     elif command == "status":

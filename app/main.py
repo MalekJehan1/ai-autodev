@@ -9,9 +9,14 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-from . import queue  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from . import panel, queue  # noqa: E402
 
 app = FastAPI(title="ai-autodev", version="1.0.0")
+app.include_router(panel.router)
+os.makedirs(panel.GALLERY, exist_ok=True)
+app.mount("/prints", StaticFiles(directory=panel.GALLERY), name="prints")
 
 
 class JobIn(BaseModel):

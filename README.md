@@ -150,6 +150,7 @@ escolher issue -> marcar como sua -> testar a branch -> planejar -> programar ->
 
 ```
 .venv\Scripts\python autodev.py            # estado
+.venv\Scripts\python autodev.py painel     # pagina em http://localhost:8000: tarefa atual, etapa, fila e prints
 .venv\Scripts\python autodev.py pausar     # o job atual termina e nada novo comeca
 .venv\Scripts\python autodev.py continuar
 .venv\Scripts\python autodev.py log        # acompanha o job atual

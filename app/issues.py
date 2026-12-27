@@ -65,6 +65,10 @@ class GitHub:
     def pick(self):
         """Next issue: labelled, not stuck, free (or ours), dependencies ready."""
         self.ensure_labels()
+        return next((issue for issue, wait in self.candidates() if not wait), None)
+
+    def candidates(self):
+        """Labelled issues in the order they run, each with why it cannot start yet ('' when it can)."""
         me = json.loads(self._run(["api", "user"]))["login"]
         found = self._json("issue", "list", "--label", self.label, "--state", "open", "--limit", "200",
                            "--json", "number,title,body,labels,assignees")
@@ -74,13 +78,17 @@ class GitHub:
             return (next((i for i, l in enumerate(self.first) if l in names), len(self.first)), issue["number"])
         for issue in sorted(found, key=rank):
             names = {l["name"] for l in issue["labels"]}
-            if names & ({self.stuck} | self.skip):
-                continue
-            if any(a["login"] != me for a in issue["assignees"]):
-                continue
-            if all(self._ready(n) for n in dependencies(issue["body"])):
-                return issue
-        return None
+            wait = ""
+            if self.stuck in names:
+                wait = "Travada: precisa de uma pessoa. O motivo está no comentário."
+            elif names & self.skip:
+                wait = "Pulada por causa da etiqueta: " + ", ".join(sorted(names & self.skip))
+            elif any(a["login"] != me for a in issue["assignees"]):
+                wait = "Está com outra pessoa"
+            else:
+                missing = next((n for n in dependencies(issue["body"]) if not self._ready(n)), None)
+                wait = f"Espera a #{missing}" if missing else ""
+            yield issue, wait
 
     def instruction(self, number):
         issue = self._view(number, "title,body,comments")

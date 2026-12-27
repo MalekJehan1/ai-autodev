@@ -37,6 +37,14 @@ def jobs():
     return queue.list_jobs()
 
 
+@app.get("/jobs/{job_id}")
+def job(job_id: str):
+    found = queue.get_job(job_id)
+    if not found:
+        raise HTTPException(404, "job inexistente")
+    return found
+
+
 @app.get("/jobs/{job_id}/logs")
 def logs(job_id: str, since: int = 0):
     return queue.get_logs(job_id, since)

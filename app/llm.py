@@ -4,16 +4,15 @@ import os
 import time
 
 import litellm
-import yaml
 
-from .config_path import config_path
+from . import config as config_files
 
 log = logging.getLogger("llm")
 
 litellm.drop_params = True
 litellm.suppress_debug_info = True
 
-CONFIG = yaml.safe_load(open(config_path(), encoding="utf-8"))
+CONFIG = config_files.load()
 # Per-host test suite (e.g. the Linux container, where the repo only ships test.cmd).
 if os.getenv("AUTODEV_TEST_COMMAND"):
     CONFIG.setdefault("pipeline", {})["test_command"] = os.environ["AUTODEV_TEST_COMMAND"]

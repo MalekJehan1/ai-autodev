@@ -1,25 +1,22 @@
 """Task profiles and provider quota cooldowns."""
-import os
 import time
 
 import yaml
 
-from .config_path import config_path
+from . import config as config_files
 
 COOLDOWNS = {}
-CONFIG_PATH = str(config_path())
-_live = {"mtime": None, "routing": None}
+_live = {"version": None, "routing": None}
 
 
 def live(config):
-    """Routing profiles re-read from config.yaml when it changes, so a model
+    """Routing profiles re-read when a config file changes, so a model
     swap applies to the next call without restarting a running cycle."""
     try:
-        mtime = os.path.getmtime(CONFIG_PATH)
-        if mtime != _live["mtime"]:
-            with open(CONFIG_PATH, encoding="utf-8") as f:
-                _live["routing"] = (yaml.safe_load(f) or {}).get("routing")
-            _live["mtime"] = mtime
+        version = config_files.version()
+        if version != _live["version"]:
+            _live["routing"] = config_files.load().get("routing")
+            _live["version"] = version
     except (OSError, yaml.YAMLError):
         pass  # keep the last good profiles (or the startup ones)
     return {**config, "routing": _live["routing"] or config.get("routing", {})}

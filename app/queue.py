@@ -105,6 +105,18 @@ def list_jobs() -> list[dict]:
     return [dict(zip(("id", "repo", "instruction", "status", "error", "created", "updated"), r)) for r in rows]
 
 
+def get_job(job_id: str) -> dict | None:
+    con = _db()
+    row = con.execute("SELECT id, repo, instruction, status, error, result, created, updated FROM jobs WHERE id=?",
+                      (job_id,)).fetchone()
+    con.close()
+    if not row:
+        return None
+    job = dict(zip(("id", "repo", "instruction", "status", "error", "result", "created", "updated"), row))
+    job["result"] = json.loads(job["result"]) if job["result"] else {}
+    return job
+
+
 def get_logs(job_id: str, since: int = 0) -> list[dict]:
     con = _db()
     rows = con.execute("SELECT id, line, ts FROM logs WHERE job=? AND id>? ORDER BY id", (job_id, since)).fetchall()

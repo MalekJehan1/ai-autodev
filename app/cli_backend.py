@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import proc
 from .llm import CONFIG
 
 log = logging.getLogger("cli")
@@ -51,11 +52,29 @@ def _resolve_shim(shim_path: str) -> str | None:
     return None
 
 
-def _run(argv: list, cwd: str, timeout: int, stdin_text: str | None = None) -> tuple[int, str]:
-    r = subprocess.run(
-        argv, cwd=cwd, capture_output=True, text=True,
-        timeout=timeout, input=stdin_text, encoding="utf-8", errors="replace",
-    )
+# Read by the orchestrator only; no agent needs them.
+_SECRETS = ("NTFY_TOPIC", "NTFY_TOKEN", "NTFY_URL", "GITHUB_TOKEN", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDECODE")
+_ALLOWED = {"claude": ("CLAUDE_CODE_OAUTH_TOKEN",), "opencode": ("OPENROUTER_API_KEY", "GEMINI_API_KEY")}
+
+
+def agent_env(backend: str) -> dict:
+    """Environment for an agent: no AutoDev secrets, and `gh` signed out on purpose.
+    Issues, commits and pushes belong to the orchestrator."""
+    drop = set(_SECRETS) - set(_ALLOWED.get(backend, ()))
+    env = {k: v for k, v in os.environ.items()
+           if k not in drop and not k.startswith("CLAUDE_CODE_ENTRYPOINT")}
+    env["GH_TOKEN"] = "bloqueado-pelo-autodev"
+    return env
+
+
+def _extra_args(backend: str) -> list:
+    return list((CONFIG.get("cli_args") or {}).get(backend) or [])
+
+
+def _run(argv: list, cwd: str, timeout: int, stdin_text: str | None = None,
+         backend: str = "") -> tuple[int, str]:
+    r = proc.run(argv, cwd=cwd, timeout=timeout, input=stdin_text, env=agent_env(backend))
     return r.returncode, (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
 
 
@@ -69,13 +88,14 @@ def codex_exec(workdir: str, prompt: str, model: str | None = None,
     if effort:
         if effort not in ("low", "medium", "high"):
             raise ValueError("esforco Codex invalido")
-        argv += ["-c", f'model_reasoning_effort="{effort}"']
+        argv += ["--effort", effort]
+    argv += _extra_args("codex")
     last = tempfile.NamedTemporaryFile("r", suffix=".md", delete=False, encoding="utf-8")
     last.close()
     argv += ["-o", last.name, "-"]
     (log_fn or log.info)(f"codex exec ({model or 'default'}) em {workdir}")
     try:
-        code, out = _run(argv, workdir, timeout, stdin_text=prompt)
+        code, out = _run(argv, workdir, timeout, stdin_text=prompt, backend="codex")
         try:
             with open(last.name, encoding="utf-8") as f:
                 final = f.read().strip()
@@ -103,7 +123,7 @@ def opencode_run(workdir: str, prompt: str, model: str | None = None,
              "Execute as instrucoes completas do arquivo anexado. Respeite o formato de resposta solicitado."]
     (log_fn or log.info)(f"opencode run ({model or 'default'}) em {workdir}")
     try:
-        code, out = _run(argv, workdir, timeout)
+        code, out = _run(argv, workdir, timeout, backend="opencode")
         if code != 0:
             _raise_for_failure("opencode run falhou", code, out)
         return out.strip()
@@ -148,13 +168,11 @@ def claude_exec(workdir: str, prompt: str, model: str | None = None,
         if effort not in ("low", "medium", "high"):
             raise ValueError("esforco Claude invalido")
         argv += ["--effort", effort]
-    # Force the subscription login (CLAUDE_CODE_OAUTH_TOKEN / claude login), never paid API billing.
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("ANTHROPIC_API_KEY", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_ENTRYPOINT")}
+    argv += _extra_args("claude")
+    # agent_env drops ANTHROPIC_API_KEY: subscription login only, never paid API billing.
     (log_fn or log.info)(f"claude -p ({model or 'default'}) em {workdir}")
     try:
-        r = subprocess.run(argv, cwd=workdir, capture_output=True, text=True, timeout=timeout,
-                           input=prompt, encoding="utf-8", errors="replace", env=env)
+        r = proc.run(argv, cwd=workdir, timeout=timeout, input=prompt, env=agent_env("claude"))
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"claude -p excedeu {timeout}s")
     out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
@@ -172,6 +190,52 @@ def claude_exec(workdir: str, prompt: str, model: str | None = None,
     if not result.strip():
         raise RuntimeError("claude -p retornou resposta vazia")
     return result.strip()
+
+
+def _agy_exe() -> str:
+    """Antigravity CLI: config, PATH, or where its installer leaves it."""
+    configured = (CONFIG.get("antigravity") or {}).get("exe")
+    home = os.path.expanduser("~")
+    for path in (configured, shutil.which("agy"), os.path.join(home, ".gemini", "bin", "agy.exe"),
+                 os.path.join(home, ".gemini", "bin", "agy")):
+        if path and os.path.isfile(path):
+            return path
+    raise RuntimeError("CLI 'agy' (Antigravity) nao encontrada (config antigravity.exe, PATH ou ~/.gemini/bin)")
+
+
+def agy_exec(workdir: str, prompt: str, model: str | None = None,
+             timeout: int | None = None, log_fn=None, effort: str | None = None) -> str:
+    import json as _json
+    timeout = timeout or CONFIG["limits"]["agent_timeout"]
+    # Print mode ignores stdin, and a prompt with a diff does not fit in a Windows command line.
+    git_dir = os.path.join(os.path.abspath(workdir), ".git")
+    fd, prompt_file = tempfile.mkstemp(prefix="autodev-", suffix=".md",
+                                       dir=git_dir if os.path.isdir(git_dir) else None)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(prompt)
+    argv = [_agy_exe(), "-p", f"Leia o arquivo {prompt_file} por inteiro e execute as instrucoes dele. "
+            "Respeite o formato de resposta pedido nele.",
+            "--output-format", "json", "--dangerously-skip-permissions"]
+    if model:
+        argv += ["--model", model]
+    if effort:
+        argv += ["--effort", effort]
+    argv += _extra_args("antigravity")
+    (log_fn or log.info)(f"agy -p ({model or 'default'}) em {workdir}")
+    try:
+        r = proc.run(argv, cwd=workdir, timeout=timeout, env=agent_env("antigravity"))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"agy -p excedeu {timeout}s")
+    finally:
+        os.unlink(prompt_file)
+    try:
+        data = _json.loads(r.stdout[r.stdout.index("{"):])
+    except ValueError:
+        data = {}
+    result = (data.get("response") or "").strip()
+    if r.returncode != 0 or data.get("status") != "SUCCESS" or not result:
+        _raise_for_failure("agy -p falhou", r.returncode, r.stdout + r.stderr)
+    return result
 
 
 def extract_json(text: str | None) -> dict:

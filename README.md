@@ -130,6 +130,72 @@ O `config.yaml` é local e não vai para o Git. Copie de `config.example.yaml`; 
 
 Reinicie o servidor depois de alterar o `config.yaml`. O modo contínuo é exceção: ele relê `continuous.enabled` sozinho.
 
+## 🤖 Issues do GitHub como fila
+
+Com `continuous.source: issues`, o AutoDev pega uma issue por vez, a que tiver a etiqueta `auto`:
+
+```
+escolher issue -> marcar como sua -> testar a branch -> planejar -> programar -> testar/corrigir
+   -> revisar (outra empresa) -> atualizar com a branch -> testar -> enviar -> comentar -> proxima
+```
+
+- **Escolha:** pula issue de outra pessoa, com etiqueta de `skip_labels` ou com "Depende de: #n" ainda aberta
+  (dependencia com `done_label` conta como pronta). `first_labels` passam na frente; depois, a de menor numero.
+- **Entrega:** comenta o que mudou e o que conferir, troca `auto` por `done_label` e deixa a issue aberta.
+- **Nao conseguiu:** comenta o motivo, poe `auto-travada` e segue para a proxima. Tire a etiqueta para tentar de novo.
+- **Tres falhas seguidas:** pausa de 6 horas, porque o problema deve ser geral.
+- **Quota esgotada:** espera e continua do ponto em que parou, quantas vezes precisar.
+- **Branch ja quebrada:** devolve a issue e espera alguem consertar, em vez de mexer no que nao e dela.
+- **Confianca:** so entram na instrucao comentarios de dono, membro ou colaborador. So quem pode etiquetar escolhe o trabalho.
+
+```
+.venv\Scripts\python autodev.py            # estado
+.venv\Scripts\python autodev.py pausar     # o job atual termina e nada novo comeca
+.venv\Scripts\python autodev.py continuar
+.venv\Scripts\python autodev.py log        # acompanha o job atual
+.venv\Scripts\python autodev.py proxima    # qual issue seria a proxima
+```
+
+Precisa do `gh` com login feito. As etiquetas sao criadas sozinhas.
+
+### Configuracao por maquina e por projeto
+
+`config.local.yaml` (ignorado pelo git) vale por cima do `config.yaml`. Em `projects.<url do repo>` ficam `git`,
+`pipeline`, `limits` e `rules` de cada projeto:
+
+```yaml
+continuous:
+  enabled: true
+  source: issues
+  repo: https://github.com/voce/projeto.git
+  issues: {label: auto, done_label: teste, skip_labels: [sem codigo], first_labels: [bug]}
+projects:
+  https://github.com/voce/projeto.git:
+    git:
+      base_branch: dev
+      protected_branches: [main]     # recusa trabalhar ou enviar para elas
+      commit_types: [feat, fix, chore]
+    pipeline:
+      setup_command: npm ci
+      test_command: npm test && npm run build
+      check_baseline: true           # testa a branch antes de mudar
+    rules: |
+      - Regras do projeto, enviadas a todos os agentes.
+```
+
+### Protecoes
+
+- `git push` simples de um agente falha (`pushurl` bloqueada) e o `gh` dele fica sem login. Isso evita acidente, mas nao
+  e isolamento: os agentes rodam com acesso total ao computador. Para isolar, use o container ou uma VM.
+- As chaves do `.env` nao chegam aos agentes, so a do proprio provedor.
+- Um comando que passa do tempo tem todos os processos filhos encerrados.
+- Arquivo de texto fora de UTF-8 conta como teste falho.
+
+### Antigravity
+
+O backend `antigravity` usa o CLI `agy` (PATH, `~/.gemini/bin` ou `antigravity.exe` no config). Modelos: `agy models`.
+O container ainda nao traz esse CLI. `cli_args.<backend>` acrescenta argumentos a cada CLI.
+
 ## 🏗️ Arquitetura
 
 ```
@@ -151,7 +217,7 @@ app/
 ## 🧪 Testes
 
 ```bash
-for f in tests/*.py; do python "$f" || break; done
+python tests/run.py   # todos ao mesmo tempo, sem rede e sem gastar quota
 ```
 
 Cobrem o roteamento e o fallback entre provedores, a sandbox (bloqueio de acesso fora do diretório), o modo contínuo, a retomada de jobs e a codificação de saída.

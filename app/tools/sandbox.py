@@ -4,6 +4,7 @@ import re
 import shutil
 import tempfile
 
+from .. import proc
 from ..llm import CONFIG
 
 
@@ -13,10 +14,12 @@ class Sandbox:
         self.log = log_fn or (lambda *a: None)
         # Files read only partially: overwriting them from a truncated view loses content.
         self._partial = set()
+        # Backends that wrote code here, so the review can go to a different one.
+        self.used = set()
 
     def _safe_path(self, path: str) -> str:
         p = os.path.abspath(os.path.join(self.workdir, path))
-        if not p.startswith(self.workdir):
+        if p != self.workdir and not p.startswith(self.workdir + os.sep):
             raise PermissionError(f"caminho fora do projeto: {path}")
         return p
 
@@ -41,18 +44,17 @@ class Sandbox:
                         "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                         "-File", script_path]
                 use_shell = False
-            r = subprocess.run(
-                argv, shell=use_shell, cwd=self.workdir,
-                capture_output=True, text=True, timeout=timeout,
-                encoding="utf-8", errors="replace",
-            )
+            r = proc.run(argv, shell=use_shell, cwd=self.workdir, timeout=timeout)
             out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
-            out = out[:max_chars]
+            if len(out) > max_chars:
+                # Test runners print the failures and the summary last: keep mostly the tail.
+                head = max_chars // 4
+                out = f"{out[:head]}\n[... {len(out) - max_chars} caracteres cortados ...]\n{out[head - max_chars:]}"
             self.log(f"[exit={r.returncode}] {out[-2000:]}")
             return f"exit_code={r.returncode}\n{out}"
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             self.log(f"[timeout {timeout}s]")
-            return f"ERRO: comando excedeu {timeout}s (timeout)"
+            return f"ERRO: comando excedeu {timeout}s (timeout)\n{(exc.output or '')[-3000:]}"
         finally:
             if script_path:
                 os.unlink(script_path)

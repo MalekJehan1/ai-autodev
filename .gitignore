@@ -8,3 +8,4 @@ venv/
 
 # configuracao local (copie de config.example.yaml)
 config.yaml
+config.local.yaml

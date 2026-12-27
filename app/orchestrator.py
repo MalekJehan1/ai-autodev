@@ -1,8 +1,11 @@
+import json
 import logging
 import os
+import re
 import subprocess
 
 from . import agents
+from . import config as config_files
 from .llm import CONFIG
 from .tools.sandbox import Sandbox
 
@@ -10,6 +13,7 @@ log = logging.getLogger("orchestrator")
 
 # Logged at the start of phase 3 so a resume reruns the real suite, not an agent command.
 TEST_COMMAND_MARK = "comando de teste: "
+BROKEN_BASE = "base quebrada"
 
 
 def sh(cmd: str, cwd: str) -> str:
@@ -36,12 +40,206 @@ def git(args: list[str], cwd: str) -> str:
     return r.stdout.strip()
 
 
-def base_branch(cwd):
-    configured = CONFIG["git"].get("base_branch")
+def try_git(args: list[str], cwd: str) -> tuple[bool, str]:
+    try:
+        return True, git(args, cwd)
+    except RuntimeError as exc:
+        return False, str(exc)
+
+
+def base_branch(cwd, gcfg=None):
+    configured = (gcfg or CONFIG["git"]).get("base_branch")
     if configured:
         return configured
     ref = git(["symbolic-ref", "refs/remotes/origin/HEAD"], cwd)
     return ref.removeprefix("refs/remotes/origin/")
+
+
+def target_branch(job):
+    """Branch this job commits to; refuses the protected ones before any work is done."""
+    gcfg = job.cfg["git"]
+    if not gcfg.get("direct_push"):
+        return f"{gcfg['branch_prefix']}{job.id}"
+    branch = base_branch(job.dir, gcfg)
+    if not branch:
+        raise RuntimeError("configure git.base_branch para um checkout detached")
+    if branch in (gcfg.get("protected_branches") or []):
+        raise RuntimeError(f"branch protegida: o AutoDev nao envia para {branch}")
+    return branch
+
+
+def clone(job):
+    gcfg = job.cfg["git"]
+    args = ["clone", "--depth", "50"]
+    if gcfg.get("base_branch"):
+        args += ["--branch", gcfg["base_branch"]]  # --depth only brings the branch it clones
+    git([*args, "--", job.repo, "."], job.dir)
+
+
+def prepare_repo(job):
+    gcfg = job.cfg["git"]
+    for field, setting in (("user_name", "user.name"), ("user_email", "user.email")):
+        if gcfg.get(field):
+            git(["config", setting, gcfg[field]], job.dir)
+    if job.repo and not os.path.isdir(job.repo):
+        # A plain `git push` by an agent fails; the orchestrator pushes to job.repo explicitly.
+        git(["remote", "set-url", "--push", "origin", "bloqueado-pelo-autodev"], job.dir)
+
+
+def run_setup(job):
+    command = job.cfg["pipeline"].get("setup_command")
+    if not command:
+        return
+    ok, out = agents.run_tests(command, job.sandbox, job.cfg["limits"]["shell_timeout"])
+    if not ok:
+        raise RuntimeError(f"preparacao falhou ({command}): {out[-2000:]}")
+
+
+TEXT_FILES = (".ts", ".tsx", ".js", ".json", ".css", ".html", ".md", ".py", ".yml", ".yaml", ".dart", ".go", ".sql")
+
+
+def broken_text(job):
+    """Changed text files that are not UTF-8 (agents writing through PowerShell save accents as ANSI)."""
+    if not os.path.isdir(os.path.join(job.dir, ".git")):
+        return []
+    git(["add", "-A", "-N"], job.dir)
+    bad = []
+    for name in git(["diff", "--name-only", "-z", diff_base(job)], job.dir).split("\0"):
+        path = os.path.join(job.dir, name)
+        if name.lower().endswith(TEXT_FILES) and os.path.isfile(path):
+            with open(path, "rb") as f:
+                try:
+                    f.read().decode("utf-8")
+                except UnicodeDecodeError:
+                    bad.append(name)
+    return bad
+
+
+def run_suite(job, test_command):
+    bad = broken_text(job)
+    if bad:
+        return False, ("Arquivos com codificacao errada: os acentos nao estao em UTF-8. Regrave em UTF-8 sem BOM, "
+                       "com os acentos certos: " + ", ".join(bad))
+    return agents.run_tests(test_command, job.sandbox, job.cfg["limits"]["shell_timeout"])
+
+
+def check_baseline(job, test_command):
+    """The untouched branch must pass, or every task would try to fix someone else's break."""
+    if not test_command or not job.cfg["pipeline"].get("check_baseline"):
+        return
+    job.log("--- BASE: testando a branch antes de mudar ---")
+    ok, out = run_suite(job, test_command)
+    if not ok:
+        job.log("base falhou; repetindo para descartar teste instavel")
+        ok, out = run_suite(job, test_command)
+    if not ok:
+        raise RuntimeError(f"{BROKEN_BASE}: {out[-2500:]}")
+
+
+def test_until_green(job, test_command):
+    limit = job.cfg["limits"]["max_fix_attempts"]
+    for attempt in range(1, limit + 1):
+        job._check_cancel()
+        ok, out = run_suite(job, test_command)
+        if ok:
+            job.log(f"testes passaram (tentativa {attempt})")
+            return
+        job.log(f"testes falharam (tentativa {attempt}), corrigindo...")
+        agents.fix_failures(out, job.sandbox, attempt, job.context)
+        job.remember_backends()
+    raise RuntimeError(f"testes nao passaram apos {limit} tentativas")
+
+
+def diff_base(job):
+    """Where this job's work starts: also counts commits a failed push left behind."""
+    try:
+        return git(["merge-base", "HEAD", f"origin/{base_branch(job.dir, job.cfg['git'])}"], job.dir)
+    except RuntimeError:  # local repository without a remote
+        return git(["rev-parse", "HEAD"], job.dir)
+
+
+def full_diff(job, base):
+    git(["add", "-A", "-N"], job.dir)  # new files show their content, not just their name
+    return git(["diff", "--stat", base], job.dir) + "\n\n" + git(
+        ["diff", base, "--", ".", ":(exclude,glob)**/package-lock.json"], job.dir)
+
+
+def commit_message(message, fallback, gcfg, issue=None):
+    """Reviewer's message, with the subject forced into the project's convention."""
+    message = (message or "").strip() or fallback
+    subject, _, body = message.partition("\n")
+    types = gcfg.get("commit_types")
+    if types:
+        m = re.match(r"^(\w+)(?:\([^)]*\))?!?:\s*(.+)$", subject.strip())
+        kind, text = (m[1].lower(), m[2]) if m else ("feat", subject.strip())
+        subject = f"{kind if kind in types else 'chore' if m else 'feat'}: {text}"
+    if issue and f"#{issue}" not in subject:
+        subject += f" (#{issue})"
+    return subject + (f"\n\n{body.strip()}" if body.strip() else "")
+
+
+def rebase_on(job, upstream):
+    """Replay our commits on top of upstream. True if an agent had to resolve conflicts."""
+    git(["reset", "--hard", "HEAD"], job.dir)  # everything ours is committed; drop test leftovers
+    ok, out = try_git(["-c", "core.editor=true", "rebase", upstream], job.dir)
+    resolved = False
+    for _ in range(5):
+        if ok:
+            return resolved
+        files = git(["diff", "--name-only", "--diff-filter=U"], job.dir).splitlines()
+        if not files:
+            break
+        job.log(f"conflito com a branch: {', '.join(files)}")
+        agents.resolve_conflicts(files, job.sandbox, job.context)
+        job.remember_backends()
+        resolved = True
+        if any(has_conflict_markers(os.path.join(job.dir, f)) for f in files):
+            break
+        git(["add", "-A"], job.dir)
+        ok, out = try_git(["-c", "core.editor=true", "rebase", "--continue"], job.dir)
+    if ok:
+        return resolved
+    try_git(["rebase", "--abort"], job.dir)
+    raise RuntimeError(f"conflito nao resolvido ao atualizar com {upstream}: {out[-800:]}")
+
+
+def has_conflict_markers(path):
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return any(line.startswith(("<<<<<<< ", ">>>>>>> ")) for line in f)
+
+
+def publish(job, branch, test_command):
+    """Push to a branch other people also push to: update, retest, push; again if someone got in first."""
+    remote = job.repo or "origin"
+    upstream = f"origin/{branch}"
+    for _ in range(6):
+        job._check_cancel()
+        git(["fetch", "origin", f"+refs/heads/{branch}:refs/remotes/{upstream}"], job.dir)
+        if not try_git(["merge-base", "--is-ancestor", upstream, "HEAD"], job.dir)[0]:
+            job.log(f"{branch} andou; atualizando e testando de novo")
+            resolved = rebase_on(job, upstream)
+            before = full_diff(job, upstream)
+            run_setup(job)
+            if test_command:
+                test_until_green(job, test_command)
+            if resolved or full_diff(job, upstream) != before:
+                rv = agents.review(full_diff(job, upstream), job.context, workdir=job.dir,
+                                   log_fn=job.log, avoid=job.sandbox.used)
+                if not rv.get("approved", False):
+                    raise RuntimeError(f"revisao nao aprovou as alteracoes: {rv.get('issues', '')}")
+            git(["add", "-A"], job.dir)
+            if git(["diff", "--cached", "--name-only"], job.dir):
+                git(["commit", "--amend", "--no-edit"], job.dir)
+            continue  # someone may have pushed while the suite ran
+        ok, out = try_git(["push", remote, f"HEAD:refs/heads/{branch}"], job.dir)
+        if ok:
+            job.log(f"commit enviado automaticamente para {branch}")
+            return git(["rev-parse", "HEAD"], job.dir)
+        if not any(w in out for w in ("rejected", "fetch first", "non-fast-forward", "cannot lock ref")):
+            raise RuntimeError(out)
+    raise RuntimeError(f"{branch} recebeu envios seguidos; tentar de novo mais tarde")
 
 
 def resume_pipeline(job, test_command):
@@ -49,12 +247,14 @@ def resume_pipeline(job, test_command):
     job.log("RETOMADA: preservando codigo, repetindo testes e revisao antes de publicar")
     if not os.path.isdir(os.path.join(job.dir, ".git")):
         raise RuntimeError("workspace original ausente")
-    gcfg = CONFIG["git"]
-    branch = base_branch(job.dir) if gcfg.get("direct_push") else git(["branch", "--show-current"], job.dir)
-    git(["checkout", branch], job.dir)
-    for field, setting in (("user_name", "user.name"), ("user_email", "user.email")):
-        if gcfg.get(field):
-            git(["config", setting, gcfg[field]], job.dir)
+    job.recall_backends()
+    if any(os.path.isdir(os.path.join(job.dir, ".git", d)) for d in ("rebase-merge", "rebase-apply")):
+        git(["rebase", "--abort"], job.dir)
+    branch = target_branch(job)
+    if git(["branch", "--show-current"], job.dir) != branch:
+        git(["checkout", branch], job.dir)
+    prepare_repo(job)
+    run_setup(job)
     finish_pipeline(job, test_command, branch, [], [])
 
 
@@ -70,6 +270,28 @@ class Job:
         self.error = None
         self.result = None
         self.cancelled = False
+        self.cfg = config_files.for_repo(CONFIG, repo)
+        issue = re.search(r"\[\[issue:(\d+)\]\]", instruction)
+        self.issue = int(issue[1]) if issue else None
+
+    @property
+    def context(self):
+        rules = (self.cfg.get("rules") or "").strip()
+        return self.instruction + (f"\n\nREGRAS DO PROJETO:\n{rules}" if rules else "")
+
+    def _backends_file(self):
+        return os.path.join(self.dir, ".git", "autodev-backends.json")
+
+    def remember_backends(self):
+        """Who coded survives a restart, so the review still goes to someone else."""
+        if os.path.isdir(os.path.join(self.dir, ".git")):
+            with open(self._backends_file(), "w", encoding="utf-8") as f:
+                json.dump(sorted(self.sandbox.used), f)
+
+    def recall_backends(self):
+        if os.path.isfile(self._backends_file()):
+            with open(self._backends_file(), encoding="utf-8") as f:
+                self.sandbox.used |= set(json.load(f))
 
     def _check_cancel(self):
         if self.cancelled:
@@ -77,7 +299,6 @@ class Job:
 
 
 def run_pipeline(job: Job):
-    gcfg = CONFIG["git"]
     log = job.log
     job.status = "running"
 
@@ -85,9 +306,12 @@ def run_pipeline(job: Job):
     log(f"instrucao: {job.instruction[:500]}")
 
     os.makedirs(job.dir, exist_ok=True)
+    fresh = True
     if job.repo:
         if os.path.isdir(os.path.join(job.dir, ".git")):
             if git(["status", "--porcelain"], job.dir):
+                fresh = False
+                job.recall_backends()
                 log("workspace com alteracoes preservadas; replanejando sobre o estado atual sem pull")
                 job.instruction += "\nRECUPERACAO: existem alteracoes locais de uma tentativa anterior. Inspecione e complete o trabalho pendente, preserve o que esta correto e valide o conjunto."
             else:
@@ -95,25 +319,34 @@ def run_pipeline(job: Job):
                 git(["pull", "--ff-only"], job.dir)
         else:
             log(f"clonando {job.repo}")
-            git(["clone", "--depth", "50", "--", job.repo, "."], job.dir)
+            clone(job)
+    has_git = os.path.isdir(os.path.join(job.dir, ".git"))
+    branch = None
+    if has_git:
+        branch = target_branch(job)  # fails here, before spending any model call
+        prepare_repo(job)
+    run_setup(job)
+    if fresh:
+        check_baseline(job, job.cfg["pipeline"]["test_command"])
 
     tree = job.sandbox.list_tree()
     job._check_cancel()
 
     log("--- FASE 1: PLANEJAMENTO ---")
-    plan = agents.plan(job.instruction, tree, workdir=job.dir, log_fn=log)
+    plan = agents.plan(job.context, tree, workdir=job.dir, log_fn=log, issue=bool(job.issue))
     tasks = plan.get("tasks", [])
     if not tasks and CONFIG.get("routing", {}).get("profiles", {}).get("planner_confirm"):
         # "Nothing left" stops the continuous loop: never trust the cheap planner alone.
         log(f"planner sem tarefas ({plan.get('analysis', '')[:200]}); confirmando com modelo mais forte")
-        plan = agents.plan(job.instruction, tree, workdir=job.dir, log_fn=log, stage="planner_confirm")
+        plan = agents.plan(job.context, tree, workdir=job.dir, log_fn=log, stage="planner_confirm",
+                           issue=bool(job.issue))
         tasks = plan.get("tasks", [])
     job.no_tasks_planned = not tasks
     log(f"plano: {len(tasks)} tarefas | analise: {plan.get('analysis', '')[:300]}")
     for t in tasks:
         log(f"  [{t['id']}] {t['title']}")
 
-    test_command = CONFIG["pipeline"]["test_command"] or plan.get("test_command") or ""
+    test_command = job.cfg["pipeline"]["test_command"] or plan.get("test_command") or ""
 
     if not tasks and not pending_changes(job.dir):
         # Nothing planned and nothing to validate: going on to review let the reviewer
@@ -121,24 +354,17 @@ def run_pipeline(job: Job):
         log("sem tarefas e sem alteracoes pendentes: nada a validar ou publicar")
         job.status = "done"
         job.result = {"tasks": 0, "summaries": [], "test_command": test_command,
-                      "no_tasks_planned": True}
+                      "no_tasks_planned": True, "analysis": plan.get("analysis", "")}
         log(f"=== JOB {job.id} CONCLUIDO ===")
         return
 
-    branch = f"{gcfg['branch_prefix']}{job.id}"
-    if os.path.isdir(os.path.join(job.dir, ".git")):
-        if gcfg.get("direct_push", False):
-            branch = base_branch(job.dir)
-            if not branch:
-                raise RuntimeError("configure git.base_branch para um checkout detached")
+    if has_git:
+        gcfg = job.cfg["git"]
+        if gcfg.get("direct_push"):
             git(["check-ref-format", "--branch", branch], job.dir)
             git(["checkout", branch], job.dir)
         else:
             git(["checkout", "-B", branch], job.dir)
-        if gcfg.get("user_name"):
-            git(["config", "user.name", gcfg["user_name"]], job.dir)
-        if gcfg.get("user_email"):
-            git(["config", "user.email", gcfg["user_email"]], job.dir)
         if gcfg.get("auto_commit"):
             git(["var", "GIT_AUTHOR_IDENT"], job.dir)
             git(["var", "GIT_COMMITTER_IDENT"], job.dir)
@@ -147,9 +373,10 @@ def run_pipeline(job: Job):
     for t in tasks:
         job._check_cancel()
         log(f"--- FASE 2: CODANDO tarefa #{t['id']}: {t['title']} ---")
-        context = job.instruction + "\n\nPlano:\n" + "\n".join(
+        context = job.context + "\n\nPlano:\n" + "\n".join(
             f"- {x['title']}" for x in tasks) + "\n\nTarefas ja concluidas:\n" + "\n".join(summaries)
         summary = agents.code_task(t, job.sandbox, context)
+        job.remember_backends()
         summaries.append(f"#{t['id']}: {summary[:500]}")
         log(f"tarefa #{t['id']} concluida: {summary[:300]}")
 
@@ -157,42 +384,39 @@ def run_pipeline(job: Job):
 
 
 def finish_pipeline(job, test_command, branch, tasks, summaries):
-    gcfg = CONFIG["git"]
+    gcfg = job.cfg["git"]
     log = job.log
+    commit, rv = None, {}
     if test_command:
         log("--- FASE 3: TESTES + CORRECAO ---")
         log(f"{TEST_COMMAND_MARK}{test_command}")
-        for attempt in range(1, CONFIG["limits"]["max_fix_attempts"] + 1):
-            job._check_cancel()
-            ok, out = agents.run_tests(test_command, job.sandbox)
-            if ok:
-                log(f"testes passaram (tentativa {attempt})")
-                break
-            log(f"testes falharam (tentativa {attempt}), corrigindo...")
-            agents.fix_failures(out, job.sandbox, attempt)
-        else:
-            job.status = "failed"
-            job.error = f"testes nao passaram apos {CONFIG['limits']['max_fix_attempts']} tentativas"
-            return
+        test_until_green(job, test_command)
 
     if os.path.isdir(os.path.join(job.dir, ".git")):
-        diff = sh("git diff HEAD", job.dir) + sh("git status --porcelain", job.dir)
+        base = diff_base(job)
+        diff = tested = full_diff(job, base)
         job._check_cancel()
         log("--- FASE 4: REVISAO ---")
-        rv = agents.review(diff, job.instruction, workdir=job.dir, log_fn=log)
+        if not diff.strip():
+            rv = {"approved": True}
+            log("sem alteracoes para revisar")
+        else:
+            easy = bool(tasks) and all(agents.difficulty(t) == "easy" for t in tasks)
+            rv = agents.review(diff, job.context, workdir=job.dir, log_fn=log, avoid=job.sandbox.used, easy=easy)
         if not rv.get("approved", True) and rv.get("fix_instruction"):
-            log(f"revisor pediu ajustes: {rv['issues']}")
+            log(f"revisor pediu ajustes: {rv.get('issues')}")
             agents.code_task({"id": "fix", "title": "Ajustes da revisao",
                               "detail": rv["fix_instruction"], "verify": "rodar os testes"},
-                             job.sandbox, job.instruction)
-            diff = git(["diff", "HEAD"], job.dir) + git(["status", "--porcelain"], job.dir)
-            rv = agents.review(diff, job.instruction, workdir=job.dir, log_fn=log)
+                             job.sandbox, job.context)
+            job.remember_backends()
+            rv = agents.review(full_diff(job, base), job.context, workdir=job.dir, log_fn=log,
+                               avoid=job.sandbox.used)
 
         if not rv.get("approved", False):
             raise RuntimeError(f"revisao nao aprovou as alteracoes: {rv.get('issues', '')}")
-        # Valida o estado final, incluindo alteracoes feitas pela revisao.
-        if test_command:
-            ok, out = agents.run_tests(test_command, job.sandbox)
+        # Valida o estado final se algo mudou desde a suite (ajustes da revisao, revisor que editou).
+        if test_command and full_diff(job, base) != tested:
+            ok, out = run_suite(job, test_command)
             if not ok:
                 raise RuntimeError(f"testes finais falharam: {out[-3000:]}")
 
@@ -201,26 +425,26 @@ def finish_pipeline(job, test_command, branch, tasks, summaries):
             log("--- FASE 5: COMMIT ---")
             git(["add", "-A"], job.dir)
             if git(["diff", "--cached", "--name-only"], job.dir):
-                msg = (rv.get("commit_message") or "").strip()
-                if not msg:
-                    titles = "; ".join(str(t.get("title", ""))[:50] for t in tasks[:3])
-                    msg = f"feat: {titles or job.instruction[:60]}"[:120]
-                log(git(["commit", "-m", msg], job.dir))
-                if gcfg.get("direct_push", False):
-                    job._check_cancel()
-                    git(["push", "origin", f"HEAD:refs/heads/{branch}"], job.dir)
-                    log(f"commit enviado automaticamente para {branch}")
-                elif gcfg.get("create_pr"):
-                    git(["push", "-u", "origin", branch], job.dir)
-                    pr = subprocess.run(
-                        ["gh", "pr", "create", "--fill", "--base", gcfg.get("base_branch") or "main",
-                         "--head", branch], cwd=job.dir, capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", check=True)
-                    log(f"PR: {pr.stdout[-500:]}")
-            else:
-                log("sem alteracoes para commitar")
+                titles = "; ".join(str(t.get("title", ""))[:50] for t in tasks[:3])
+                fallback = f"feat: {titles or job.instruction[:60]}"[:120]
+                log(git(["commit", "-m", commit_message(rv.get("commit_message"), fallback, gcfg, job.issue)],
+                        job.dir))
+            if git(["rev-parse", "HEAD"], job.dir) == base:
+                log("sem alteracoes para publicar")
+            elif gcfg.get("direct_push", False):
+                commit = publish(job, branch, test_command)
+            elif gcfg.get("create_pr"):
+                git(["push", job.repo or "origin", f"HEAD:refs/heads/{branch}"], job.dir)
+                pr = subprocess.run(
+                    ["gh", "pr", "create", "--fill", "--base", base_branch(job.dir, gcfg),
+                     "--head", branch], cwd=job.dir, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", check=True)
+                commit = git(["rev-parse", "HEAD"], job.dir)
+                log(f"PR: {pr.stdout[-500:]}")
 
     job.status = "done"
     job.result = {"tasks": len(tasks), "summaries": summaries, "test_command": test_command,
-                  "no_tasks_planned": getattr(job, "no_tasks_planned", False)}
+                  "no_tasks_planned": getattr(job, "no_tasks_planned", False),
+                  "commit": commit, "summary": rv.get("summary") or "",
+                  "manual_checks": rv.get("manual_checks") or [], "backends": sorted(job.sandbox.used)}
     log(f"=== JOB {job.id} CONCLUIDO ===")

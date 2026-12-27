@@ -9,16 +9,9 @@ import sys
 import time
 import urllib.request
 
-import yaml
-
 BASE = Path(__file__).resolve().parent.parent
 STATE = BASE / 'data' / 'continuous.json'
-
-
-def config_path():
-    """config.yaml local (fora do Git) ou, sem ele, o config.example.yaml."""
-    real = BASE / 'config.yaml'
-    return real if real.exists() else BASE / 'config.example.yaml'
+PAUSE = BASE / 'data' / 'pausado'  # created/removed by autodev.py
 log = logging.getLogger('continuous')
 
 
@@ -35,6 +28,11 @@ def save(state):
     temporary = STATE.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding='utf-8')
     temporary.replace(STATE)
+
+
+def settings():
+    from app import config
+    return config.load().get('continuous') or {}
 
 
 def tick(config, state, request=api):
@@ -158,6 +156,8 @@ def cleanup_workspaces(config, jobs, current, now=None):
     keep_failed = config.get('failed_workspace_retention_days', 14) * day
     removed = []
     for job in jobs:
+        if config.get('repo') and job.get('repo') != config['repo']:
+            continue  # another project's workspace: not this loop's to delete
         path = BASE / 'workspace' / job['id']
         if job['id'] == current or job['status'] in ('running', 'queued') or not path.is_dir():
             continue
@@ -171,8 +171,8 @@ def cleanup_workspaces(config, jobs, current, now=None):
 
 
 def start_controller():
-    cfg = yaml.safe_load(config_path().read_text(encoding='utf-8'))
-    if not cfg.get('continuous', {}).get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
+    # Started even when disabled: it re-reads the config, so turning it on needs no restart.
+    if os.getenv('AUTODEV_CONTINUOUS') == '0':
         return
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     subprocess.Popen([sys.executable, str(BASE / 'run_continuous.py')], cwd=BASE,
@@ -201,10 +201,30 @@ def run():
     log.info('Controlador nativo iniciado')
     last_cleanup = 0
     while True:
-        cfg = yaml.safe_load(config_path().read_text(encoding='utf-8')).get('continuous', {})
-        if not cfg.get('enabled') or os.getenv('AUTODEV_CONTINUOUS') == '0':
-            state['status'] = 'disabled'; save(state); return
         try:
+            cfg = settings()
+            off = 'disabled' if not cfg.get('enabled') else 'paused' if PAUSE.exists() else None
+            if off:
+                # The running job, if any, finishes; nothing new starts.
+                if state.get('status') != off:
+                    state['status'] = off
+                    save(state)
+                time.sleep(10)
+                continue
+            if cfg.get('source') == 'issues':
+                from app.issue_loop import tick_issues
+                from app.issues import GitHub
+                from app.notify import notify
+                events = tick_issues(cfg, state, api, GitHub(cfg))
+                state['updated'] = time.time()
+                save(state)
+                for event in events:
+                    notify(*event)
+                if time.time() - last_cleanup > 3600:
+                    last_cleanup = time.time()
+                    cleanup_workspaces(cfg, api('/jobs'), (state.get('issue') or {}).get('job_id'))
+                time.sleep(10)
+                continue
             before = dict(state)
             # Recheck blocked jobs: they can complete after recovery without a controller restart.
             tick(cfg, state)
@@ -215,5 +235,5 @@ def run():
                 last_cleanup = time.time()
                 cleanup_workspaces(cfg, api('/jobs'), state.get('job_id'))
         except Exception as exc:
-            log.warning('Controlador aguardando API: %s', type(exc).__name__)
+            log.warning('Controlador tentando de novo: %s: %s', type(exc).__name__, str(exc)[:300])
         time.sleep(10)
